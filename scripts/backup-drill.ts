@@ -98,7 +98,8 @@ cpSync(backupUploads, restoredUploads, { recursive: true });
 // Only this drill's clan: in CI the database is shared with test suites that use in-memory storage.
 const media = await verifyMedia(restored, new LocalStorage(restoredUploads), clan.id);
 if (media.checked < 1 || media.missing.length || media.corrupt.length) throw new Error('media verification failed ' + JSON.stringify(media));
-const app2 = await buildApp({ db: restored, storage: new LocalStorage(restoredUploads) });
+// High auth limit: in CI the restored copy carries rate-limit counters from the test suites' logins.
+const app2 = await buildApp({ db: restored, storage: new LocalStorage(restoredUploads), authRateLimit: { max: 1000, timeWindow: '1 minute' } });
 const login = await app2.inject({ method: 'POST', url: '/auth/login', payload: { email, password: 'drill password 123', session: 'bearer' } });
 if (login.statusCode !== 200) throw new Error(`login failed on restored database: ${login.statusCode} ${login.body}`);
 const token = JSON.parse(login.body).token;
