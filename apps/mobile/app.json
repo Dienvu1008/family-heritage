@@ -23,7 +23,7 @@
       ["expo-notifications", {}]
     ],
     "extra": {
-      "apiUrl": "https://giapha.example.vn"
+      "apiUrl": ""
     }
   }
 }

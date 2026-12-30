@@ -83,11 +83,11 @@ export default function App() {
 
 // ---- small UI kit (large text, 48dp touch targets) ----------------------------------------------
 function Center({ children }: { children: ReactNode }) { return <SafeAreaView style={[st.root, st.center]}>{children}</SafeAreaView>; }
-function Btn({ label, onPress, light, danger, disabled }: { label: string; onPress: () => void; light?: boolean; danger?: boolean; disabled?: boolean }) {
+function Btn({ label, onPress, light, secondary, danger, disabled }: { label: string; onPress: () => void; light?: boolean; secondary?: boolean; danger?: boolean; disabled?: boolean }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress}
-      style={({ pressed }) => [st.btn, light && st.btnLight, danger && st.btnDanger, (pressed || disabled) && { opacity: 0.6 }]}>
-      <Text style={[st.btnText, light && { color: '#fff' }]}>{label}</Text>
+      style={({ pressed }) => [st.btn, light && st.btnLight, secondary && st.btnSecondary, danger && st.btnDanger, (pressed || disabled) && { opacity: 0.6 }]}>
+      <Text style={[st.btnText, light && { color: '#fff' }, secondary && { color: '#7a2e1d' }]}>{label}</Text>
     </Pressable>
   );
 }
@@ -138,7 +138,7 @@ function SignIn({ api, server, onDone, onChangeServer }: { api: ApiClient; serve
             <Field label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email" />
             <Field label="Mật khẩu" value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" />
             <Btn label="Đăng nhập" disabled={busy} onPress={() => run(async () => { const r = await api.auth.login({ email, password }); if ('mfaRequired' in r) setChallenge(r.challenge); else onDone(); })} />
-            <Btn label="Đổi máy chủ" light={false} onPress={onChangeServer} />
+            <Btn label="Đổi máy chủ" secondary onPress={onChangeServer} />
           </>
         )}
         <Err e={err} />
@@ -384,6 +384,7 @@ const st = StyleSheet.create({
   input: { fontSize: 18, borderWidth: 1, borderColor: '#d9d0c7', borderRadius: 8, paddingHorizontal: 12, minHeight: 48, backgroundColor: '#fff', color: '#1f1a17' },
   btn: { backgroundColor: '#7a2e1d', borderRadius: 8, minHeight: 48, paddingHorizontal: 16, justifyContent: 'center', alignItems: 'center', marginVertical: 4 },
   btnLight: { backgroundColor: 'transparent', borderWidth: 1, borderColor: 'rgba(255,255,255,0.7)' },
+  btnSecondary: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#7a2e1d' },
   btnDanger: { backgroundColor: '#a3261b' },
   btnText: { color: '#fff', fontSize: 18, fontWeight: '600' },
   card: { backgroundColor: '#fff', borderColor: '#d9d0c7', borderWidth: 1, borderRadius: 10, padding: 14, marginVertical: 6 },

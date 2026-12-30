@@ -36,6 +36,11 @@ authorises every request exactly as it does for the web app.
 - **Universal / App Links** (`https://<domain>/invite/...`). These need a domain owned by the project
   and the `assetlinks.json` / `apple-app-site-association` files (owner decision). The custom scheme works today.
 
+## Default server
+
+`app.json` → `expo.extra.apiUrl` is empty, so the app starts on the server-setup screen. A family that
+builds its own copy can set it to their server (for example `https://giapha.<their-domain>`) to skip that step.
+
 ## Permissions
 
 Requested only when the user starts the related action: camera, photo library, foreground location,
