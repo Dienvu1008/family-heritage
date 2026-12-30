@@ -336,6 +336,16 @@ describe('media archive', () => {
     expect((await h.app.inject({ method: 'GET', url: m.contentUrl, headers: { authorization: `Bearer ${s.admin.token}` } })).statusCode).toBe(404);
   });
 
+  it('uploader of shared media loses access when their scope no longer covers it (regression)', async () => {
+    const s = await setup('md3');
+    const g = await s.grant(s.member.email, 'CONTRIBUTOR', s.A);
+    const up = JSON.parse((await upload(s.member.token, `/clans/${s.clan}/media?branchId=${s.A}`, PNG)).body);
+    expect((await h.app.inject({ method: 'GET', url: up.contentUrl, headers: { authorization: `Bearer ${s.member.token}` } })).statusCode).toBe(200);
+    await h.db.query('UPDATE media SET branch_id=$2 WHERE id=$1', [up.id, s.B]); // moved to branch B
+    expect((await h.app.inject({ method: 'GET', url: up.contentUrl, headers: { authorization: `Bearer ${s.member.token}` } })).statusCode).toBe(404);
+    expect(g.status).toBe(201);
+  });
+
   it('rejects oversized uploads', async () => {
     const s = await setup('md2');
     const big = Buffer.concat([PNG, Buffer.alloc(26 * 1024 * 1024)]);

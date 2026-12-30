@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+**/dist
+.git
+.pglite-data
+uploads
+.e2e-uploads
+test-results
+playwright-report
+*.log
+.env
+.env.*

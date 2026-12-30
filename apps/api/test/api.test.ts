@@ -250,6 +250,62 @@ describe('privacy: personal records', () => {
   });
 });
 
+describe('person publishing, moves, relationship certainty, permission summary', () => {
+  it('owner publishes a personal person (needs edit rights); others cannot see it before', async () => {
+    const admin = await h.user('pub_admin'), v = await h.user('pub_v');
+    const clan = await mkClan(admin.token);
+    await grant(admin.token, clan, v.email, 'VIEWER');
+    const p = await mkPerson(v.token, clan, 'Nháp riêng', { state: 'PERSONAL' });
+    expect((await h.call(admin.token, 'PATCH', `/clans/${clan}/persons/${p}`, { state: 'SHARED' })).status).toBe(404);
+    expect((await h.call(v.token, 'PATCH', `/clans/${clan}/persons/${p}`, { state: 'SHARED' })).status).toBe(403); // viewer cannot publish
+    const p2 = await mkPerson(admin.token, clan, 'Admin nháp', { state: 'PERSONAL' });
+    expect((await h.call(admin.token, 'PATCH', `/clans/${clan}/persons/${p2}`, { state: 'SHARED' })).json.state).toBe('SHARED');
+    expect((await h.call(v.token, 'GET', `/clans/${clan}/persons/${p2}`)).status).toBe(200);
+    const audit = (await h.call(admin.token, 'GET', `/clans/${clan}/audit`)).json;
+    expect(audit.some((r: any) => r.action === 'person.publish')).toBe(true);
+    expect(JSON.stringify(audit)).not.toContain('Nháp riêng');
+  });
+
+  it('moving a person between branches requires edit rights on both branches', async () => {
+    const admin = await h.user('mv_admin'), m = await h.user('mv_m');
+    const clan = await mkClan(admin.token);
+    const A = await mkBranch(admin.token, clan, 'A'), B = await mkBranch(admin.token, clan, 'B');
+    await grant(admin.token, clan, m.email, 'BRANCH_MANAGER', A);
+    const p = await mkPerson(m.token, clan, 'Di chuyển', { branchId: A });
+    expect((await h.call(m.token, 'PATCH', `/clans/${clan}/persons/${p}`, { branchId: B })).status).toBe(403);
+    expect((await h.call(admin.token, 'PATCH', `/clans/${clan}/persons/${p}`, { branchId: B, reason: 'chuyển chi' })).json.branchId).toBe(B);
+    expect((await h.call(m.token, 'GET', `/clans/${clan}/persons/${p}`)).status).toBe(404);
+  });
+
+  it('relationship certainty: editors mark disputed, only reviewers mark official, always with reason and audit', async () => {
+    const admin = await h.user('cert_admin'), ed = await h.user('cert_ed');
+    const clan = await mkClan(admin.token);
+    await grant(admin.token, clan, ed.email, 'EDITOR');
+    const [x, y] = [await mkPerson(admin.token, clan, 'X'), await mkPerson(admin.token, clan, 'Y')];
+    const r = (await h.call(ed.token, 'POST', `/clans/${clan}/relationships`, { type: 'PARENT_CHILD', personA: x, personB: y })).json;
+    expect((await h.call(ed.token, 'POST', `/clans/${clan}/relationships/${r.id}/certainty`, { certainty: 'DISPUTED' })).status).toBe(400);
+    expect((await h.call(ed.token, 'POST', `/clans/${clan}/relationships/${r.id}/certainty`, { certainty: 'DISPUTED', reason: 'Hai bản gia phả khác nhau' })).status).toBe(200);
+    expect((await h.call(ed.token, 'POST', `/clans/${clan}/relationships/${r.id}/certainty`, { certainty: 'OFFICIAL', reason: 'x' })).status).toBe(403);
+    expect((await h.call(admin.token, 'POST', `/clans/${clan}/relationships/${r.id}/certainty`, { certainty: 'OFFICIAL', reason: 'Đã đối chiếu' })).status).toBe(200);
+    const log = (await h.call(admin.token, 'GET', `/clans/${clan}/audit`)).json.filter((a: any) => a.action === 'relationship.certainty');
+    expect(log.map((a: any) => a.reason)).toEqual(['Đã đối chiếu', 'Hai bản gia phả khác nhau']);
+  });
+
+  it('permission summary reflects scoped grants', async () => {
+    const admin = await h.user('perm_admin'), m = await h.user('perm_m');
+    const clan = await mkClan(admin.token);
+    const A = await mkBranch(admin.token, clan, 'A'), B = await mkBranch(admin.token, clan, 'B');
+    await grant(admin.token, clan, m.email, 'BRANCH_MANAGER', A);
+    const me = (await h.call(m.token, 'GET', `/clans/${clan}/me`)).json;
+    expect(me.roles).toEqual([expect.objectContaining({ role: 'BRANCH_MANAGER', branchId: A })]);
+    expect(me.permissions.clan).toEqual([]);
+    expect(me.permissions.branches[A]).toContain('claim.review');
+    expect(me.permissions.branches[B]).toEqual([]);
+    const grants = (await h.call(admin.token, 'GET', `/clans/${clan}/grants`)).json;
+    expect(grants.find((g: any) => g.subjectId === m.id)).toMatchObject({ subjectName: 'perm_m', grantedByName: 'perm_admin' });
+  });
+});
+
 describe('genealogy graph', () => {
   it('supports multiple marriages, adoptive and biological parents, and ancestors/descendants views', async () => {
     const u = await h.user('gen1');
@@ -296,6 +352,23 @@ describe('genealogy graph', () => {
     // database-level self reference guard
     await expect(h.db.query(
       "INSERT INTO relationships (clan_id, type, person_a, person_b, created_by) VALUES ($1,'PARENT_CHILD',$2,$2,$3)", [clan, ids[0], u.id])).rejects.toThrow();
+  });
+
+  it('detects cycles through more than 500 generations (regression: no depth cut-off)', async () => {
+    const u = await h.user('gen_deep');
+    const clan = await mkClan(u.token);
+    const n = 620;
+    const ids = Array.from({ length: n }, () => crypto.randomUUID());
+    for (let i = 0; i < n; i += 200) {
+      const chunk = ids.slice(i, i + 200);
+      await h.db.query(`INSERT INTO persons (id, clan_id, owner_id, full_name) SELECT x, $1, $2, 'p' FROM unnest($3::uuid[]) x`, [clan, u.id, chunk]);
+    }
+    await h.db.query(
+      `INSERT INTO relationships (clan_id, type, person_a, person_b, subtype, created_by)
+       SELECT $1, 'PARENT_CHILD', a, b, 'BIOLOGICAL', $2 FROM unnest($3::uuid[], $4::uuid[]) AS t(a, b)`,
+      [clan, u.id, ids.slice(0, -1), ids.slice(1)]);
+    const r = await h.call(u.token, 'POST', `/clans/${clan}/relationships`, { type: 'PARENT_CHILD', personA: ids[n - 1], personB: ids[0], subtype: 'ADOPTIVE' });
+    expect(r.json.error).toBe('relationship_cycle');
   });
 
   it('concurrent opposite relationship requests cannot create a cycle', async () => {

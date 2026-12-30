@@ -1,0 +1,41 @@
+import { createContext, useContext, useEffect, useState, type ReactElement } from 'react';
+import { get, post } from './api';
+import { useRoute, href, go } from './router';
+import { Login, Register, Forgot, Reset } from './pages/auth';
+import { ClanList } from './pages/clans';
+import { ClanShell } from './pages/clan';
+import { Invite } from './pages/invite';
+
+export interface Me { id: string; email: string; displayName: string }
+const MeCtx = createContext<{ me: Me | null; refresh: () => Promise<void> }>({ me: null, refresh: async () => undefined });
+export const useMe = () => useContext(MeCtx);
+
+export function App() {
+  const route = useRoute();
+  const [me, setMe] = useState<Me | null | undefined>(undefined);
+  const refresh = async () => { try { setMe(await get<Me>('/me')); } catch { setMe(null); } };
+  useEffect(() => { void refresh(); }, []);
+
+  if (me === undefined) return <main><p>Đang tải…</p></main>;
+  const [first, second] = route;
+
+  // Public routes
+  let page: ReactElement;
+  if (first === 'invite' && second) page = <Invite token={second} />;
+  else if (first === 'reset' && second) page = <Reset token={second} />;
+  else if (!me) page = first === 'register' ? <Register /> : first === 'forgot' ? <Forgot /> : <Login />;
+  else if (first === 'clans' && second) page = <ClanShell clanId={second} rest={route.slice(2)} />;
+  else page = <ClanList />;
+
+  return (
+    <MeCtx.Provider value={{ me, refresh }}>
+      <header className="app-header">
+        <a href={href('/')}>🏮 Gia Phả</a>
+        <span className="spacer" />
+        {me && <span>{me.displayName}</span>}
+        {me && <button onClick={async () => { await post('/auth/logout'); setMe(null); go('/'); }}>Đăng xuất</button>}
+      </header>
+      {page}
+    </MeCtx.Provider>
+  );
+}

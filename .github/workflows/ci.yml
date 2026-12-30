@@ -4,9 +4,26 @@ on:
   pull_request:
 permissions: { contents: read }
 concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: true }
+
 jobs:
+  # Fast feedback: typecheck, unit + integration tests on PGlite, web build, dependency audit.
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx vite build apps/web
+      - run: npm audit --omit=dev --audit-level=high
+
+  # Same integration suite against real PostgreSQL (parity with production; real concurrency).
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:17
@@ -19,10 +36,28 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: npm }
       - run: npm ci
-      - run: npm run typecheck
-      - name: Tests (PGlite)
-        run: npm test
       - name: Integration tests (PostgreSQL 17)
         run: npx vitest run apps/api
         env: { TEST_DATABASE_URL: "postgres://postgres:postgres@localhost:5432/fh_test" }
-      - run: npm audit --omit=dev --audit-level=high
+      - name: Backup / restore drill (pg_dump + pg_restore into a fresh database)
+        run: npx tsx scripts/backup-drill.ts
+        env:
+          DRILL_SOURCE_URL: "postgres://postgres:postgres@localhost:5432/fh_test"
+          DRILL_ADMIN_URL: "postgres://postgres:postgres@localhost:5432/postgres"
+          # Use the server's own pg_dump/pg_restore (same major version as the server).
+          DRILL_PG_CONTAINER: ${{ job.services.postgres.id }}
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+        env: { CI: "1" }
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: playwright-report, path: playwright-report, retention-days: 7 }

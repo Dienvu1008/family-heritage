@@ -11,12 +11,19 @@
     "node": ">=22"
   },
   "scripts": {
-    "typecheck": "tsc -b",
+    "typecheck": "tsc -b && tsc -p apps/web/tsconfig.json --noEmit",
     "test": "vitest run",
-    "dev:api": "npm run dev -w @fh/api",
-    "build": "tsc -b"
+    "build": "tsc -b && vite build apps/web",
+    "start": "node apps/api/dist/main.js",
+    "jobs": "node apps/api/dist/jobs.js",
+    "dev:api": "tsx watch apps/api/src/main.ts",
+    "dev:web": "vite apps/web",
+    "e2e": "vite build apps/web && playwright test",
+    "bench": "tsx scripts/bench.ts",
+    "backup-drill": "tsx scripts/backup-drill.ts"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "tsx": "^4.23.18",
     "typescript": "^7.1.2",

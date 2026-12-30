@@ -257,7 +257,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const VISIBLE = (alias = 'p') => `(${alias}.clan_id = $1 AND (
       (${alias}.state IN (${SHARED_STATES.map(s => `'${s}'`).join(',')})
         AND ($3::boolean OR ${alias}.branch_id = ANY($2::uuid[]) OR ${alias}.branch_id IS NULL))
-      OR ${alias}.owner_id = $4))`;
+      OR (${alias}.owner_id = $4 AND ${alias}.state NOT IN (${SHARED_STATES.map(s => `'${s}'`).join(',')}))))`;
+  // Owners see their own *personal* records only. Once shared, visibility follows clan scope like any
+  // other record, so moving a record or narrowing someone's scope takes effect (INV-PR-1, INV-GV-2).
   const visParams = (c: ClanReq) => [c.clanId, c.readBranches, c.readAll, c.acct.id];
 
   // ---- clans & branches -------------------------------------------------------
@@ -411,10 +413,13 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       if (b.type === 'SPOUSE' && pa > pb) [pa, pb] = [pb, pa];
       if (b.type === 'PARENT_CHILD') {
         const cyc = await q.query(
-          `WITH RECURSIVE up(id, depth) AS (
-             SELECT $2::uuid, 0
-             UNION SELECT r.person_a, up.depth + 1 FROM up JOIN relationships r
-               ON r.clan_id = $1 AND r.type = 'PARENT_CHILD' AND r.person_b = up.id WHERE up.depth < 500)
+          // All ancestors of the new parent (UNION de-duplicates ids, so this always terminates and has
+          // no depth cut-off that could let a long cycle through). The new edge would create a cycle
+          // iff the child is among them.
+          `WITH RECURSIVE up(id) AS (
+             SELECT $2::uuid
+             UNION SELECT r.person_a FROM up JOIN relationships r
+               ON r.clan_id = $1 AND r.type = 'PARENT_CHILD' AND r.person_b = up.id)
            SELECT 1 FROM up WHERE id = $3::uuid LIMIT 1`, [c.clanId, pa, pb]);
         if (cyc.rows.length) throw new HttpError(422, 'relationship_cycle', 'A person cannot be their own ancestor');
         if (b.subtype === 'BIOLOGICAL') {
@@ -450,6 +455,66 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     return r.rows;
   });
 
+  /** Certainty changes keep the edge (history is never deleted) and are audited with a reason. */
+  app.post('/clans/:clanId/relationships/:id/certainty', async (req) => {
+    const c = await clanRequest(req);
+    const b = z.object({ certainty: z.enum(['OFFICIAL', 'REPORTED', 'UNCERTAIN', 'DISPUTED']), reason: z.string().trim().min(1).max(2000) }).parse(req.body);
+    const id = uuid.safeParse((req.params as any).id);
+    if (!id.success) throw new HttpError(404, 'not_found');
+    return db.tx(async q => {
+      const r = await q.query<any>('SELECT * FROM relationships WHERE id=$1 AND clan_id=$2 FOR UPDATE', [id.data, c.clanId]);
+      const rel = r.rows[0];
+      if (!rel) throw new HttpError(404, 'not_found');
+      const a = await visiblePerson(c, rel.person_a, q), d = await visiblePerson(c, rel.person_b, q);
+      // Marking a relationship OFFICIAL is a review decision; other changes need edit rights.
+      const action = b.certainty === 'OFFICIAL' ? 'claim.review' : 'relationship.edit';
+      if (!c.can(action, a.branch_id) && !c.can(action, d.branch_id)) throw new HttpError(403, 'forbidden', `Missing permission ${action}`);
+      await q.query('UPDATE relationships SET certainty=$2 WHERE id=$1', [rel.id, b.certainty]);
+      await audit(q, c.clanId, c.acct.id, 'relationship.certainty', 'relationship', rel.id, { certainty: rel.certainty }, { certainty: b.certainty }, b.reason);
+      return { id: rel.id, certainty: b.certainty };
+    });
+  });
+
+  /** Publish a personal person into the shared tree, or move a person to another branch. */
+  app.patch('/clans/:clanId/persons/:personId', async (req) => {
+    const c = await clanRequest(req);
+    const b = z.object({ state: z.literal('SHARED').optional(), branchId: uuid.nullable().optional(), reason: z.string().max(1000).optional() }).parse(req.body);
+    return db.tx(async q => {
+      const p = await visiblePerson(c, (req.params as any).personId, q);
+      const targetBranch = b.branchId !== undefined ? b.branchId : p.branch_id;
+      c.checkBranch(targetBranch);
+      const wasShared = SHARED_STATES.includes(p.state);
+      if (!wasShared) {
+        if (p.owner_id !== c.acct.id) throw new HttpError(404, 'not_found');
+        if (b.state === 'SHARED') c.require('person.edit', targetBranch);
+      } else {
+        c.require('person.edit', p.branch_id);
+        if (b.branchId !== undefined) c.require('person.edit', targetBranch);
+      }
+      const state = b.state && !wasShared ? 'SHARED' : p.state;
+      const r = await q.query<any>('UPDATE persons SET state=$2, branch_id=$3, updated_at=$4 WHERE id=$1 RETURNING *', [p.id, state, targetBranch, now()]);
+      if (SHARED_STATES.includes(state)) {
+        await audit(q, c.clanId, c.acct.id, wasShared ? 'person.move' : 'person.publish', 'person', p.id,
+          wasShared ? { branchId: p.branch_id } : null, personDto(r.rows[0]), b.reason);
+      }
+      return personDto(r.rows[0]);
+    });
+  });
+
+  /** What the caller may do, for UI indicators only. The server re-checks every request. */
+  app.get('/clans/:clanId/me', async (req) => {
+    const c = await clanRequest(req);
+    const clan = await db.query<any>('SELECT id, name, description, created_at FROM clans WHERE id=$1', [c.clanId]);
+    const actions: Action[] = ['clan.manage', 'branch.manage', 'person.read', 'person.edit', 'relationship.edit', 'claim.submit',
+      'claim.review', 'grant.create', 'grant.revoke', 'invite.create', 'audit.read', 'media.upload', 'media.read', 'grave.read_exact'];
+    const at = (b: string | null) => actions.filter(a => c.can(a, b));
+    return {
+      clan: clan.rows[0],
+      roles: c.ctx.effective.filter(g => g.subjectId === c.acct.id).map(g => ({ id: g.id, role: g.role, branchId: g.scope.branchId, expiresAt: g.expiresAt })),
+      permissions: { clan: at(null), branches: Object.fromEntries(c.ctx.branchIds.map(b => [b, at(b)])) },
+    };
+  });
+
   // ---- grants (delegation) ----------------------------------------------------
   app.post('/clans/:clanId/grants', async (req, reply) => {
     const c = await clanRequest(req);
@@ -477,12 +542,16 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   app.get('/clans/:clanId/grants', async (req) => {
     const c = await clanRequest(req);
-    return c.ctx.grants
-      .filter(g => authorizeWith(c.ctx.effective, c.ctx.tree, c.acct.id, 'audit.read', g.scope).allowed || g.subjectId === c.acct.id)
-      .map(g => ({
-        id: g.id, subjectId: g.subjectId, role: g.role, branchId: g.scope.branchId, grantedBy: g.grantedBy,
-        expiresAt: g.expiresAt, revokedAt: g.revokedAt, effective: c.ctx.effective.some(e => e.id === g.id),
-      }));
+    const visible = c.ctx.grants
+      .filter(g => authorizeWith(c.ctx.effective, c.ctx.tree, c.acct.id, 'audit.read', g.scope).allowed || g.subjectId === c.acct.id);
+    const names = await db.query<any>('SELECT id, display_name, email FROM accounts WHERE id = ANY($1::uuid[])',
+      [[...new Set(visible.flatMap(g => [g.subjectId, g.grantedBy].filter(Boolean)))]]);
+    const nameOf = new Map(names.rows.map(r => [r.id, r] as const));
+    return visible.map(g => ({
+      id: g.id, subjectId: g.subjectId, subjectName: nameOf.get(g.subjectId)?.display_name ?? null, subjectEmail: nameOf.get(g.subjectId)?.email ?? null,
+      role: g.role, branchId: g.scope.branchId, grantedBy: g.grantedBy, grantedByName: g.grantedBy ? nameOf.get(g.grantedBy)?.display_name ?? null : null,
+      createdAt: g.createdAt, expiresAt: g.expiresAt, revokedAt: g.revokedAt, effective: c.ctx.effective.some(e => e.id === g.id),
+    }));
   });
 
   app.post('/clans/:clanId/grants/:grantId/revoke', async (req, reply) => {

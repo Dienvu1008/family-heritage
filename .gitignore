@@ -18,3 +18,12 @@ tsc.log
 probe.log
 probe.err
 npm.log
+fix-web.cjs
+fix-labels.cjs
+.e2e-uploads/
+test-results/
+playwright-report/
+build.log
+fix-e2e.cjs
+e2e.log
+bench.log

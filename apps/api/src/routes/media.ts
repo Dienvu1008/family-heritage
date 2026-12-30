@@ -26,7 +26,10 @@ export async function registerMedia(app: FastifyInstance, kit: Kit) {
   });
 
   const canRead = (c: ClanReq, m: any) =>
-    m.deleted_at === null && (m.owner_id === c.acct.id || (m.visibility === 'SHARED' && c.can('media.read', m.branch_id)));
+    m.deleted_at === null && (m.visibility === 'PERSONAL'
+      ? m.owner_id === c.acct.id
+      // Shared media follows branch scope even for the uploader (no lingering owner access).
+      : c.can('media.read', m.branch_id));
 
   async function load(c: ClanReq, id: string) {
     if (!uuid.safeParse(id).success) throw new HttpError(404, 'not_found');
