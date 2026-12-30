@@ -18,5 +18,9 @@ Persistent log so work can resume after an interruption. Newest last.
 12. **Outbox mail worker** (nodemailer SMTP, retries, SKIP LOCKED).
 13. **Independent security review** (fresh-context reviewer): 13 findings, no critical. All fixed with regression tests (apps/api/test/review-fixes.test.ts) or documented as accepted risks in the threat model. Added email verification (migration 004).
 
+14. **CodeQL** raised 3 alerts: one led to a real fix (open invitation links no longer auto-verify identity links), one hardened (reminders respond with stored state), one dismissed as intended behaviour (upload storage) with justification.
+15. **CI speed**: E2E uses the runner's preinstalled Chrome (browser install had taken 16 min).
+16. **Release pipeline validated** with pre-release tags: rc.1 failed (GHCR needs lower-case names), rc.2 failed (host tsbuildinfo in Docker context made `tsc -b` skip the core package), rc.3 succeeded, rc.4 adds a container smoke test (start, migrate, /healthz, web client, 401 on /me) before pushing. Pre-release v0.1.0-rc.4 has the tarball, SHA256SUMS and image `ghcr.io/dienvu1008/family-heritage:v0.1.0-rc.4`.
+
 ## Next steps if resumed
 See the prioritised backlog in roadmap.md. Owner decisions pending: licence, hosting/SMTP, tile provider.

@@ -12,7 +12,7 @@
 | 7 Memorial & geographic | done | lunar calendar, memorials, reminders, graves, map, location privacy |
 | 8 Media & archive | done | storage boundary, validation, access control; thumbnails/OCR planned |
 | 9 Quality & optimisation | done | 121 unit/integration tests, 2 E2E flows, benchmark, CodeQL, backup drill, independent security review with all findings fixed or documented |
-| 10 Release preparation | done except owner decisions | Dockerfile, release workflow, deployment docs, release checklist |
+| 10 Release preparation | done except owner decisions | Dockerfile, release workflow with container smoke test, pre-release v0.1.0-rc.4 produced from CI, deployment docs, release checklist |
 
 ## Open decisions for the repository owner
 1. **Licence** (MIT / Apache-2.0 / AGPL / proprietary). Not chosen on the owner's behalf.
