@@ -168,6 +168,12 @@ export const UploadMediaQuery = z.object({
 });
 export const MediaListQuery = z.object({ personId: Id.optional() });
 export const CreateNoteBody = z.object({ body: z.string().trim().min(1).max(20000), personId: Id.nullish(), visibility: z.enum(['PRIVATE', 'SHARED']).default('PRIVATE') });
+export const AccountDeletionBody = z.object({
+  password: z.string().max(200),
+  /** The user must type this word, so deletion cannot happen by a stray click. */
+  confirm: z.literal('DELETE'),
+});
+export const WorkspaceDeleteBody = z.object({ dryRun: z.boolean().default(true), password: z.string().max(200).optional() });
 export const UpdateNoteBody = z.object({ body: z.string().trim().min(1).max(20000) });
 
 /** Input type of a schema (what a client sends). */

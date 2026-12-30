@@ -122,6 +122,10 @@ export const MESSAGES: Record<string, string> = {
   mfa_already_enabled: 'Xác thực hai bước đã được bật.',
   mfa_needed_to_require: 'Hãy tự bật xác thực hai bước trước khi bắt buộc cho quản trị viên.',
   invalid_password: 'Mật khẩu không đúng.',
+  storage_unavailable: 'Kho lưu trữ tệp tạm thời không hoạt động. Vui lòng thử lại sau.',
+  storage_quota_exceeded: 'Dòng họ đã dùng hết dung lượng lưu trữ. Hãy liên hệ quản trị viên.',
+  deletion_blocked: 'Chưa thể xoá tài khoản. Xem các việc cần làm trước bên dưới.',
+  deletion_already_requested: 'Bạn đã gửi yêu cầu xoá tài khoản.',
   internal_error: 'Đã có lỗi hệ thống. Vui lòng thử lại.',
 };
 

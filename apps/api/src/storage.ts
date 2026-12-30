@@ -1,17 +1,27 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, constants, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-/** Object storage boundary. Production: S3-compatible bucket (not bundled; see docs/deployment). */
+/**
+ * Object storage boundary: LocalStorage (single node / development), S3-compatible (storage-s3.ts),
+ * MemoryStorage (tests). Keys are server-generated; authorization happens in the API before any read.
+ */
 export interface Storage {
-  put(data: Buffer): Promise<string>;
+  put(data: Buffer, opts?: { contentType?: string; suffix?: string }): Promise<string>;
+  /** Throws Error('not found') for a missing object. */
   get(key: string): Promise<Buffer>;
+  delete(key: string): Promise<void>;
+  /** Throws if the storage backend is unusable. */
+  health(): Promise<void>;
 }
 
 export class MemoryStorage implements Storage {
   private m = new Map<string, Buffer>();
-  async put(data: Buffer) { const k = randomUUID(); this.m.set(k, Buffer.from(data)); return k; }
+  async put(data: Buffer, opts?: { suffix?: string }) { const k = randomUUID() + (opts?.suffix ?? ''); this.m.set(k, Buffer.from(data)); return k; }
   async get(key: string) { const b = this.m.get(key); if (!b) throw new Error('not found'); return b; }
+  async delete(key: string) { this.m.delete(key); }
+  async health() {}
+  get size() { return this.m.size; }
 }
 
 /** Local filesystem storage. Keys are server-generated UUIDs; user input never reaches the path. */
@@ -19,19 +29,24 @@ export class LocalStorage implements Storage {
   private root: string;
   constructor(root: string) { this.root = resolve(root); }
   private path(key: string) {
-    if (!/^[0-9a-f-]{36}$/.test(key)) throw new Error('invalid key');
+    if (!/^[0-9a-f-]{36}(\.[a-z]+)?$/.test(key)) throw new Error('invalid key');
     const p = resolve(join(this.root, key.slice(0, 2), key));
     if (!p.startsWith(this.root + sep)) throw new Error('invalid key');
     return p;
   }
-  async put(data: Buffer) {
-    const key = randomUUID();
+  async put(data: Buffer, opts?: { suffix?: string }) {
+    const key = randomUUID() + (opts?.suffix ?? '');
     const p = this.path(key);
     await mkdir(resolve(p, '..'), { recursive: true });
     await writeFile(p, data, { flag: 'wx' });
     return key;
   }
-  async get(key: string) { return readFile(this.path(key)); }
+  async get(key: string) {
+    try { return await readFile(this.path(key)); }
+    catch (e: any) { if (e?.code === 'ENOENT') throw new Error('not found'); throw e; }
+  }
+  async delete(key: string) { await unlink(this.path(key)).catch((e: any) => { if (e?.code !== 'ENOENT') throw e; }); }
+  async health() { await mkdir(this.root, { recursive: true }); await access(this.root, constants.W_OK); }
 }
 
 export type MediaKind = 'IMAGE' | 'DOCUMENT' | 'AUDIO' | 'VIDEO';

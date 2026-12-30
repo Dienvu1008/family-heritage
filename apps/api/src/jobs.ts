@@ -7,6 +7,7 @@
 import { start } from './config.js';
 import { runMemorialReminders } from './routes/memorials.js';
 import { deliverOutbox, smtpTransport } from './mail.js';
+import { processDeletionRequests, purgeDeletedMedia, verifyMedia } from './lifecycle.js';
 import type { Kit } from './kit.js';
 
 const job = process.argv[2];
@@ -35,10 +36,36 @@ try {
       await q.query("INSERT INTO audit_log (clan_id, actor_id, action, target_type, target_id, reason) VALUES (NULL, NULL, 'account.mfa_reset_by_operator', 'account', $1, $2)", [id, `operator: ${operator}`]);
     });
     console.log(`MFA removed and sessions revoked for ${email}.`);
+  } else if (job === 'deletions') {
+    // Daily. --dry-run prints what would be deleted without changing anything.
+    const dry = process.argv.includes('--dry-run');
+    const r = await processDeletionRequests(db, new Date(), dry);
+    console.log(JSON.stringify({ dryRun: dry, results: r.map(x => ({ requestId: x.requestId, outcome: x.outcome, blockers: x.preview.blockers })) }, null, 2));
+  } else if (job === 'purge-media') {
+    // Daily. Deletes stored objects of media soft-deleted more than MEDIA_RETENTION_DAYS ago.
+    const kit = (app as any).fhKit as Kit;
+    const before = new Date(Date.now() - kit.mediaRetentionDays * 86400_000);
+    console.log(JSON.stringify(await purgeDeletedMedia(db, kit.storage, before, new Date())));
+  } else if (job === 'verify-media') {
+    // After a restore (and periodically): every media object present with the recorded checksum.
+    const r = await verifyMedia(db, ((app as any).fhKit as Kit).storage);
+    console.log(JSON.stringify(r));
+    if (r.missing.length || r.corrupt.length) process.exitCode = 1;
+  } else if (job === 'legal-hold') {
+    // OPERATOR_NAME=<who> jobs.js legal-hold <email> on|off "<reason>"
+    const [email, state, reason] = [process.argv[3]?.toLowerCase(), process.argv[4], process.argv[5]];
+    const operator = process.env.OPERATOR_NAME;
+    if (!email || !['on', 'off'].includes(state ?? '') || !operator || (state === 'on' && !reason)) throw new Error('Usage: OPERATOR_NAME=<who> jobs.js legal-hold <email> on|off "<reason>"');
+    const r = await db.query<any>('UPDATE accounts SET legal_hold_at=$2, legal_hold_reason=$3 WHERE email=$1 RETURNING id',
+      [email, state === 'on' ? new Date() : null, state === 'on' ? reason : null]);
+    if (!r.rows[0]) throw new Error('account not found');
+    await db.query("INSERT INTO audit_log (actor_id, action, target_type, target_id, reason) VALUES (NULL, $1, 'account', $2, $3)",
+      [`account.legal_hold_${state}`, r.rows[0].id, `operator: ${operator}; ${reason ?? ''}`]);
+    console.log(`Legal hold ${state} for ${email}.`);
   } else if (job === 'migrate') {
     console.log('Migrations are up to date.');
   } else {
-    console.error('Usage: jobs.js <reminders|mail|migrate>');
+    console.error('Usage: jobs.js <reminders|mail|deletions|purge-media|verify-media|legal-hold|mfa-reset|migrate>');
     process.exitCode = 2;
   }
 } finally {

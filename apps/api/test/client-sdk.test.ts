@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApiClient, ApiError, isCompatible, memoryStore, type FetchLike } from '@fh/client';
 import { API_VERSION } from '@fh/contracts';
-import { harness, type Harness } from './harness.js';
+import { harness, TINY_PNG, type Harness } from './harness.js';
 
 let h: Harness;
 beforeAll(async () => { h = await harness(); });
@@ -57,7 +57,7 @@ describe('shared client SDK, native-style bearer authentication', () => {
     const reg = await api.auth.register({ email: `native.media.${Date.now()}@example.test`, password: 'correct horse battery', displayName: 'M' });
     await secure.set('t', reg.token);
     const clan = await api.clans.create({ name: 'Họ Media' });
-    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]);
+    const png = TINY_PNG;
     const media = await api.media.upload(clan.id, png, { title: 'Ảnh', filename: 'a.png' });
     expect(media).toMatchObject({ kind: 'IMAGE', mime: 'image/png' });
     expect((await api.media.list(clan.id)).map(x => x.id)).toEqual([media.id]);

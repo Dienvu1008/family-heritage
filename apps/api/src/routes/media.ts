@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { MediaListQuery, UploadMediaQuery } from '@fh/contracts';
 import { HttpError, SHARED_STATES, type ClanReq, type Kit } from '../kit.js';
 import { sniff } from '../storage.js';
+import { ImageRejectedError, makeDerivatives } from '../images.js';
 
 /**
  * Media archive. Binary content goes to object storage (Storage); the database keeps metadata only.
@@ -20,10 +21,18 @@ export async function registerMedia(app: FastifyInstance, kit: Kit) {
 
   app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: kit.maxUploadBytes }, (_req, body, done) => done(null, body));
 
+/** Storage outages become 503 storage_unavailable; a missing object is a 404. */
+  const storageCall = async <T>(fn: () => Promise<T>) => {
+    try { return await fn(); }
+    catch (e: any) { if (e?.message === 'not found') throw new HttpError(404, 'not_found'); throw new HttpError(503, 'storage_unavailable', 'File storage is temporarily unavailable'); }
+  };
+
   const dto = (m: any) => ({
     id: m.id, kind: m.kind, mime: m.mime, sizeBytes: Number(m.size_bytes), title: m.title, description: m.description,
     originalName: m.original_name, personId: m.person_id, branchId: m.branch_id, visibility: m.visibility, ownerId: m.owner_id,
     createdAt: m.created_at, contentUrl: `/clans/${m.clan_id}/media/${m.id}/content`,
+    thumbnailUrl: m.thumb_key ? `/clans/${m.clan_id}/media/${m.id}/content?variant=thumb` : null,
+    width: m.width, height: m.height, hadMetadata: m.had_metadata,
   });
 
   const canRead = (c: ClanReq, m: any) =>
@@ -62,19 +71,40 @@ export async function registerMedia(app: FastifyInstance, kit: Kit) {
     }
     c.checkBranch(branchId);
     if (qs.visibility === 'SHARED') c.require('media.upload', branchId);
-    const key = await kit.storage.put(body);
+    // Quota per clan (all non-purged objects, including soft-deleted ones still in retention).
+    const used = await db.query<any>(`SELECT coalesce(sum(m.size_bytes),0)::bigint AS used, c.storage_quota_bytes AS quota
+      FROM clans c LEFT JOIN media m ON m.clan_id = c.id AND m.purged_at IS NULL WHERE c.id=$1 GROUP BY c.storage_quota_bytes`, [c.clanId]);
+    const quota = used.rows[0].quota != null ? Number(used.rows[0].quota) : kit.defaultClanQuotaBytes;
+    if (Number(used.rows[0].used) + body.length > quota) throw new HttpError(413, 'storage_quota_exceeded', 'The clan has used its storage quota');
+    let deriv: Awaited<ReturnType<typeof makeDerivatives>> = null;
+    try { deriv = await makeDerivatives(body, type.mime); }
+    catch (e) { if (e instanceof ImageRejectedError) throw new HttpError(415, 'unsupported_media_type', e.message); throw e; }
+    const keys: string[] = [];
+    const put = async (data: Buffer, contentType: string, suffix = '') => { const k = await storageCall(() => kit.storage.put(data, { contentType, suffix })); keys.push(k); return k; };
     const sha = createHash('sha256').update(body).digest('hex');
     const name = qs.filename.replace(/[^\p{L}\p{N} ._()-]/gu, '_').slice(0, 255);
-    const out = await db.tx(async q => {
-      const r = await q.query<any>(
-        `INSERT INTO media (clan_id, branch_id, owner_id, visibility, kind, mime, size_bytes, sha256, storage_key, original_name, title, description, person_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
-        [c.clanId, branchId, c.acct.id, qs.visibility, type.kind, type.mime, body.length, sha, key, name, qs.title, qs.description, qs.personId ?? null]);
-      if (qs.visibility === 'SHARED') {
-        await kit.audit(q, c.clanId, c.acct.id, 'media.upload', 'media', r.rows[0].id, null, { kind: type.kind, title: qs.title, sizeBytes: body.length, sha256: sha });
-      }
-      return r.rows[0];
-    });
+    let out: any;
+    try {
+      const key = await put(body, type.mime);
+      const displayKey = deriv ? await put(deriv.display, deriv.displayMime, '.display') : null;
+      const thumbKey = deriv ? await put(deriv.thumb, 'image/webp', '.thumb') : null;
+      out = await db.tx(async q => {
+        const r = await q.query<any>(
+          `INSERT INTO media (clan_id, branch_id, owner_id, visibility, kind, mime, size_bytes, sha256, storage_key, original_name, title, description, person_id,
+             display_key, thumb_key, width, height, had_metadata)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
+          [c.clanId, branchId, c.acct.id, qs.visibility, type.kind, type.mime, body.length, sha, key, name, qs.title, qs.description, qs.personId ?? null,
+           displayKey, thumbKey, deriv?.width ?? null, deriv?.height ?? null, deriv?.hadMetadata ?? false]);
+        if (qs.visibility === 'SHARED') {
+          await kit.audit(q, c.clanId, c.acct.id, 'media.upload', 'media', r.rows[0].id, null, { kind: type.kind, title: qs.title, sizeBytes: body.length, sha256: sha });
+        }
+        return r.rows[0];
+      });
+    } catch (e) {
+      // No orphaned objects when the database write (or a later put) fails.
+      for (const k of keys) await kit.storage.delete(k).catch(() => undefined);
+      throw e;
+    }
     return reply.status(201).send(dto(out));
   });
 
@@ -90,14 +120,29 @@ export async function registerMedia(app: FastifyInstance, kit: Kit) {
     return r.rows.filter(m => canRead(c, m)).map(dto);
   });
 
+  /**
+   * variant=display (default): metadata-free copy for images that have one, else the original.
+   * variant=thumb: small WebP preview (404 if none).
+   * variant=original: untouched upload, only for the owner and editors of the branch.
+   */
   app.get('/clans/:clanId/media/:id/content', async (req, reply) => {
     const c = await kit.clanRequest(req);
     const m = await load(c, (req.params as any).id);
-    const data = await kit.storage.get(m.storage_key);
+    const { variant } = z.object({ variant: z.enum(['display', 'thumb', 'original']).default('display') }).parse(req.query);
+    let key = m.display_key ?? m.storage_key, mime = m.display_key ? (m.mime === 'image/png' ? 'image/png' : 'image/jpeg') : m.mime;
+    if (variant === 'thumb') {
+      if (!m.thumb_key) throw new HttpError(404, 'not_found');
+      key = m.thumb_key; mime = 'image/webp';
+    } else if (variant === 'original') {
+      const mayOriginal = m.owner_id === c.acct.id || (m.visibility === 'SHARED' && c.can('person.edit', m.branch_id));
+      if (!mayOriginal) throw new HttpError(403, 'forbidden', 'Original files are available to the uploader and editors');
+      key = m.storage_key; mime = m.mime;
+    }
+    const data = await storageCall(() => kit.storage.get(key));
     const inline = m.kind === 'IMAGE' || m.kind === 'AUDIO' || m.kind === 'VIDEO';
     const safeName = encodeURIComponent(m.original_name || `${m.id}`);
     return reply
-      .header('Content-Type', m.mime)
+      .header('Content-Type', mime)
       .header('X-Content-Type-Options', 'nosniff')
       .header('Content-Security-Policy', "default-src 'none'; sandbox")
       .header('Cache-Control', 'private, no-store')

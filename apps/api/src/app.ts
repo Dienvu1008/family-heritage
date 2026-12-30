@@ -26,6 +26,7 @@ import { registerGraves } from './routes/graves.js';
 import { registerMedia } from './routes/media.js';
 import { registerNotes } from './routes/notes.js';
 import { registerExport } from './routes/export.js';
+import { registerAccount } from './routes/account.js';
 
 export { HttpError };
 
@@ -49,6 +50,9 @@ export interface AppOptions {
   secretKey?: string;
   /** 'database' (default): limits shared by all instances via PostgreSQL; 'memory': per process. */
   rateLimitStore?: 'database' | 'memory';
+  defaultClanQuotaBytes?: number;
+  deletionCoolingDays?: number;
+  mediaRetentionDays?: number;
 }
 
 /** Development-only key; production refuses to start without FH_SECRET_KEY (config.ts). */
@@ -119,7 +123,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const authLimit = { config: { rateLimit: opts.authRateLimit ?? { max: 10, timeWindow: '1 minute' } } };
 
   app.setErrorHandler((err, _req, reply) => {
-    if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message });
+    if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message, ...((err as any).details ? { details: (err as any).details } : {}) });
     if (err instanceof ZodError) return reply.status(400).send({ error: 'validation_failed', issues: err.issues.map(i => ({ path: i.path, message: i.message })) });
     if ((err as any).statusCode === 429) return reply.status(429).send({ error: 'rate_limited' });
     // Unique-constraint races (e.g. two concurrent approvals) are conflicts, not server errors.
@@ -877,6 +881,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const kit: Kit = {
     db, now, storage: opts.storage ?? new MemoryStorage(), mailer: opts.mailer ?? outboxMailer(db),
     publicUrl: opts.publicUrl ?? 'http://localhost:5173', maxUploadBytes: opts.maxUploadBytes ?? 25 * 1024 * 1024,
+    defaultClanQuotaBytes: opts.defaultClanQuotaBytes ?? 5 * 1024 ** 3, deletionCoolingDays: opts.deletionCoolingDays ?? 7,
+    mediaRetentionDays: opts.mediaRetentionDays ?? 30, requireStepUp, checkPassword,
     authenticate, loadCtx, clanRequest, visiblePerson, audit, VISIBLE, visParams, personDto, governanceGuard,
   };
   app.decorate('fhKit', kit); // for background jobs (reminders) running in-process or via the jobs CLI
@@ -887,6 +893,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   await registerMedia(app, kit);
   await registerNotes(app, kit);
   await registerExport(app, kit);
+  await registerAccount(app, kit);
 
   /** Public: lets any client (web, mobile, desktop) check compatibility before use. */
   app.get('/meta', async () => ({
@@ -894,8 +901,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     authModes: ['cookie', 'bearer'], serverTime: now().toISOString(),
   }));
 
-  app.get('/healthz', async () => {
+  app.get('/healthz', async (_req, reply) => {
     await db.query('SELECT 1');
+    try { await kit.storage.health(); } catch { return reply.status(503).send({ ok: false, storage: 'unavailable' }); }
     return { ok: true };
   });
   return app;

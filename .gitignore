@@ -48,3 +48,14 @@ pk.log
 full.log
 done.flag
 e2e.flag
+fix-storage.cjs
+fix-media.cjs
+fix-life.cjs
+fix-img.cjs
+fix-jobs.cjs
+fix-png.cjs
+fix-drill.cjs
+p3.log
+p3.flag
+p3b.log
+p3b.flag

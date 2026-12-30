@@ -15,6 +15,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '../apps/api/src/app.js';
 import { migrate, openPostgres, type Db } from '../apps/api/src/db.js';
+import { LocalStorage } from '../apps/api/src/storage.js';
+import { verifyMedia } from '../apps/api/src/lifecycle.js';
+import { cpSync } from 'node:fs';
 
 const src = process.env.DRILL_SOURCE_URL!, admin = process.env.DRILL_ADMIN_URL!;
 if (!src || !admin) throw new Error('DRILL_SOURCE_URL and DRILL_ADMIN_URL are required');
@@ -40,7 +43,9 @@ async function fingerprint(db: Db) {
 const t0 = Date.now();
 const db = await openPostgres(src);
 await migrate(db);
-const app = await buildApp({ db, authRateLimit: { max: 1000, timeWindow: '1 minute' } });
+const work = mkdtempSync(join(tmpdir(), 'fh-drill-media-'));
+const liveUploads = join(work, 'live'), backupUploads = join(work, 'backup'), restoredUploads = join(work, 'restored');
+const app = await buildApp({ db, storage: new LocalStorage(liveUploads), authRateLimit: { max: 1000, timeWindow: '1 minute' } });
 const call = async (token: string | null, method: string, url: string, payload?: unknown) => {
   const r = await app.inject({ method: method as any, url, payload: payload as any, headers: token ? { authorization: `Bearer ${token}` } : {} });
   return JSON.parse(r.body || 'null');
@@ -52,8 +57,13 @@ const p = await call(reg.token, 'POST', `/clans/${clan.id}/persons`, { fullName:
 await call(reg.token, 'POST', `/clans/${clan.id}/persons/${p.id}/claims`, {
   field: 'DEATH_DATE', value: { date: { calendar: 'LUNAR', year: 1900, month: 1, day: 15 } }, approveReason: 'drill',
 });
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWOo0pOt0pNlgFAAFw4DFQPTcrAAAAAASUVORK5CYII=', 'base64');
+const up = await app.inject({ method: 'POST', url: `/clans/${clan.id}/media?filename=drill.png`, payload: png, headers: { authorization: `Bearer ${reg.token}`, 'content-type': 'application/octet-stream' } });
+if (up.statusCode !== 201) throw new Error('media upload failed ' + up.body);
 await app.close();
 const before = await fingerprint(db);
+// Media backup: copy of the upload directory (bucket replication / versioning for S3, see docs).
+cpSync(liveUploads, backupUploads, { recursive: true });
 await db.close();
 
 const dir = mkdtempSync(join(tmpdir(), 'fh-drill-'));
@@ -84,7 +94,10 @@ if (!blocked) throw new Error('audit_log append-only trigger missing after resto
 
 // The application works on the restored database (no pending migrations, login succeeds).
 if ((await migrate(restored)).length) throw new Error('restored database had pending migrations');
-const app2 = await buildApp({ db: restored });
+cpSync(backupUploads, restoredUploads, { recursive: true });
+const media = await verifyMedia(restored, new LocalStorage(restoredUploads));
+if (media.checked < 1 || media.missing.length || media.corrupt.length) throw new Error('media verification failed ' + JSON.stringify(media));
+const app2 = await buildApp({ db: restored, storage: new LocalStorage(restoredUploads) });
 const login = await app2.inject({ method: 'POST', url: '/auth/login', payload: { email, password: 'drill password 123', session: 'bearer' } });
 if (login.statusCode !== 200) throw new Error('login failed on restored database');
 const token = JSON.parse(login.body).token;
@@ -92,4 +105,4 @@ const facts = JSON.parse((await app2.inject({ method: 'GET', url: `/clans/${clan
 if (facts.DEATH_DATE?.official?.value?.date?.day !== 15) throw new Error('official fact missing after restore');
 await app2.close();
 await restored.close();
-console.log(`Backup/restore drill passed: ${Object.keys(before).length} tables identical, restore took ${restoreMs} ms.`);
+console.log(`Backup/restore drill passed: ${Object.keys(before).length} tables identical, ${media.checked} media object(s) verified, restore took ${restoreMs} ms.`);

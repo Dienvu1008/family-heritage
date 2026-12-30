@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { harness, type Harness } from './harness.js';
+import { harness, TINY_PNG, type Harness } from './harness.js';
 import { lunarToSolar } from '@fh/core';
 import { runMemorialReminders } from '../src/routes/memorials.js';
 
@@ -309,7 +309,7 @@ describe('graves and location privacy', () => {
 });
 
 describe('media archive', () => {
-  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
+  const PNG = TINY_PNG;
   const upload = (t: string, url: string, body: Buffer) =>
     h.app.inject({ method: 'POST', url, payload: body, headers: { authorization: `Bearer ${t}`, 'content-type': 'application/octet-stream' } });
 
@@ -329,7 +329,10 @@ describe('media archive', () => {
     expect(dl.statusCode).toBe(200);
     expect(dl.headers['x-content-type-options']).toBe('nosniff');
     expect(String(dl.headers['content-security-policy'])).toContain('sandbox');
-    expect(dl.rawPayload.equals(PNG)).toBe(true);
+    // default is the metadata-free display copy; the original is byte-identical for the uploader
+    expect(dl.headers['content-type']).toBe('image/png');
+    const orig = await h.app.inject({ method: 'GET', url: m.contentUrl + '?variant=original', headers: { authorization: `Bearer ${s.admin.token}` } });
+    expect(orig.rawPayload.equals(PNG)).toBe(true);
     // branch A viewer cannot fetch branch B media (IDOR), outsider neither
     expect((await h.app.inject({ method: 'GET', url: m.contentUrl, headers: { authorization: `Bearer ${s.member.token}` } })).statusCode).toBe(404);
     expect((await h.app.inject({ method: 'GET', url: m.contentUrl, headers: { authorization: `Bearer ${s.outsider.token}` } })).statusCode).toBe(404);

@@ -1,6 +1,13 @@
 import { buildApp } from './app.js';
 import { migrate, openPglite, openPostgres, type Db } from './db.js';
 import { LocalStorage } from './storage.js';
+import { s3Storage } from './storage-s3.js';
+
+function required(env: NodeJS.ProcessEnv, name: string): string {
+  const v = env[name];
+  if (!v) throw new Error(`${name} is required`);
+  return v;
+}
 
 /** Configuration from environment variables only (no secrets in code). See docs/deployment/README.md. */
 export function readConfig(env = process.env) {
@@ -20,6 +27,16 @@ export function readConfig(env = process.env) {
     port: Number(env.PORT ?? 3000),
     host: env.HOST ?? '127.0.0.1',
     maxUploadBytes: Number(env.MAX_UPLOAD_MB ?? 25) * 1024 * 1024,
+    defaultClanQuotaBytes: Number(env.MAX_CLAN_STORAGE_MB ?? 5120) * 1024 * 1024,
+    mediaRetentionDays: Number(env.MEDIA_RETENTION_DAYS ?? 30),
+    deletionCoolingDays: Number(env.DELETION_COOLING_DAYS ?? 7),
+    storage: (env.STORAGE ?? 'local') as 'local' | 's3',
+    s3: env.STORAGE === 's3' ? {
+      bucket: required(env, 'S3_BUCKET'), region: env.S3_REGION ?? 'us-east-1', endpoint: env.S3_ENDPOINT,
+      forcePathStyle: env.S3_FORCE_PATH_STYLE ? env.S3_FORCE_PATH_STYLE === '1' : undefined, prefix: env.S3_PREFIX,
+      // Credentials may also come from the platform (instance role, AWS_* variables).
+      accessKeyId: env.S3_ACCESS_KEY_ID, secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+    } : undefined,
     trustProxy: env.TRUST_PROXY === '1',
     /** Built web client to serve at "/" (optional; a reverse proxy may serve it instead). */
     webDir: env.WEB_DIR,
@@ -36,7 +53,9 @@ export async function start(cfg = readConfig()) {
   const db = await openDb(cfg);
   const applied = await migrate(db);
   if (applied.length) console.log('Applied migrations:', applied.join(', '));
-  const app = await buildApp({ db, storage: new LocalStorage(cfg.uploadDir), publicUrl: cfg.publicUrl, maxUploadBytes: cfg.maxUploadBytes,
+  const storage = cfg.storage === 's3' ? await s3Storage(cfg.s3!) : new LocalStorage(cfg.uploadDir);
+  const app = await buildApp({ db, storage, defaultClanQuotaBytes: cfg.defaultClanQuotaBytes, mediaRetentionDays: cfg.mediaRetentionDays,
+    deletionCoolingDays: cfg.deletionCoolingDays, publicUrl: cfg.publicUrl, maxUploadBytes: cfg.maxUploadBytes,
     logger: cfg.production, trustProxy: cfg.trustProxy, secureCookies: cfg.publicUrl.startsWith('https://'), webDir: cfg.webDir,
     secretKey: cfg.secretKey, rateLimitStore: cfg.rateLimitStore });
   return { app, db, cfg };

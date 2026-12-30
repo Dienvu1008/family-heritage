@@ -40,6 +40,8 @@ export interface Kit {
   mailer: Mailer;
   publicUrl: string;
   maxUploadBytes: number;
+  /** Per-clan storage quota when the clan has none set. */
+  defaultClanQuotaBytes: number;
   authenticate(req: FastifyRequest): Promise<Account>;
   loadCtx(q: Queryable, clanId: string): Promise<AuthzCtx>;
   clanRequest(req: FastifyRequest, q?: Queryable): Promise<ClanReq>;
@@ -56,6 +58,11 @@ export interface Kit {
    * "administrators must use MFA" policy and a recent second factor for accounts with MFA.
    */
   governanceGuard(c: ClanReq): Promise<void>;
+  /** Accounts with MFA need a recent second factor on this session. */
+  requireStepUp(a: Account): Promise<void>;
+  checkPassword(accountId: string, password: string): Promise<void>;
+  deletionCoolingDays: number;
+  mediaRetentionDays: number;
 }
 
 /** States of a person record visible beyond its owner. */

@@ -9,6 +9,9 @@ export interface Harness {
   close(): Promise<void>;
 }
 
+/** A real 2x2 PNG (uploads are decoded, so magic bytes alone are rejected). */
+export const TINY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWOo0pOt0pNlgFAAFw4DFQPTcrAAAAAASUVORK5CYII=', 'base64');
+
 const RUN = Math.random().toString(36).slice(2, 8);
 
 export async function harness(): Promise<Harness> {
