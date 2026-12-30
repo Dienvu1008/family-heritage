@@ -1,16 +1,21 @@
 # ADR 0001: Technology stack
 
-Status: accepted
+Status: accepted (updated after implementation)
 
 ## Decision
-TypeScript everywhere. Backend: Fastify 5 modular monolith. Database: PostgreSQL (production), PGlite (dev/test). Domain core in a pure package shared by API and web. Web client: React + Vite PWA (added in a later phase). Authentication: own email/password with scrypt (Node `crypto`, not custom crypto) and opaque server-side sessions.
+- TypeScript end to end, npm workspaces: `packages/core` (pure domain), `apps/api`, `apps/web`.
+- Backend: Fastify 5 modular monolith; zod validation; helmet (strict CSP), rate limiting.
+- Database: PostgreSQL in production (`pg`), PGlite (PostgreSQL compiled to WASM) for development and tests, so tests run real SQL, triggers and constraints without Docker. CI also runs the suite on PostgreSQL 17.
+- Web: React 19 + Vite, installable PWA, Vietnamese UI, hand-written hash router, Leaflet maps, `qrcode` for invitation QR codes.
+- Auth: own email/password (Node scrypt) with server-side sessions (ADR 0006).
+- Mail: transactional outbox + worker (nodemailer SMTP).
 
-## Alternatives
-- Flutter: strong mobile story, but weaker web SEO/sharing, no code sharing with the domain core, and the environment has no emulator. Revisit for native apps; the API is client-agnostic.
-- .NET: fine, but splits the language between core and web; the core must run in the browser for offline validation.
-- Graph database: rejected. Genealogy graphs are small (see sizing) and recursive CTEs in PostgreSQL handle ancestor/descendant queries with strong consistency and constraints.
-- Microservices: rejected; no concurrency or team-size driver.
-- External auth provider: deferred. Credentials are unavailable; an OIDC boundary will be added without changing the session model.
+## Alternatives considered
+- **Flutter**: good for native apps, but web output is heavier, no code sharing with the TypeScript domain core, and the project needs a web app first (sharing links, elderly users on any device). The API is client-agnostic; a Flutter app can be added later.
+- **.NET / Java backends**: fine, but split languages between core and web.
+- **Graph database (Neo4j)**: rejected; see architecture overview (no performance need, loses relational constraints and transactions with the rest of the data).
+- **Microservices**: rejected; no team-size or scaling driver.
+- **External auth (Auth0, Firebase, Keycloak)**: deferred; requires credentials/infrastructure; OIDC can be added without changing the session model.
 
-## Consequences
-Single deployable, transactional integrity, one language. PGlite parity risk is mitigated by running the integration suite against real PostgreSQL in CI (service container).
+## Licences
+All runtime dependencies are MIT, MIT-0, BSD-2, ISC or Apache-2.0 (checked at installation; `npm ls` for the full tree).

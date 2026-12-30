@@ -1,22 +1,44 @@
 # Authorization specification
 
-Actions, roles and delegation tables live in `packages/core/src/authz.ts` and are the source of truth.
+Source of truth: `packages/core/src/authz.ts` (pure functions, exhaustively tested). The API loads a clan's grants and branch tree on each request and evaluates them; nothing is cached across requests, so revocation is immediate.
 
-| Role | Adds over previous | May delegate |
+## Model
+- **Subject**: an account.
+- **Role**: VIEWER ⊂ CONTRIBUTOR ⊂ EDITOR ⊂ BRANCH_MANAGER ⊂ CLAN_ADMIN (strictly nested permission sets).
+- **Scope**: the clan, or a branch (covers its whole subtree). Unknown branches fail closed. Scopes never cross clans.
+- **Action**: see table.
+- **Delegation**: each grant references the grant that authorised it (`granted_by_grant_id`) and the grantor.
+- **Expiry / revocation**: timestamps; grants are never deleted.
+
+| Role | Adds | May delegate |
 |---|---|---|
-| VIEWER | person.read, media.read | none |
-| CONTRIBUTOR | claim.submit, media.upload | none |
-| EDITOR | person.edit, relationship.edit, grave.read_exact | none |
-| BRANCH_MANAGER | claim.review, branch.manage, grant.create/revoke, invite.create, audit.read | BRANCH_MANAGER and below, inside own subtree |
+| VIEWER | person.read, media.read | – |
+| CONTRIBUTOR | claim.submit, media.upload | – |
+| EDITOR | person.edit, relationship.edit, grave.read_exact | – |
+| BRANCH_MANAGER | claim.review, branch.manage, grant.create, grant.revoke, invite.create, audit.read | BRANCH_MANAGER and below, inside own subtree |
 | CLAN_ADMIN (clan scope only) | clan.manage | all roles |
 
-## Invariants (all tested in packages/core/test/authz.test.ts)
-- AZ-1 No privilege escalation: delegated role is in the grantor's delegable set and its permissions are a subset of the grantor's.
-- AZ-2 Scope: a grant's scope lies inside the grantor's scope. Sibling branches never gain authority over each other.
-- AZ-3 Revoked or expired grants never authorize; revocation or expiry of a grantor's grant disables all grants derived from it.
-- AZ-4 Cross-clan access is denied. Unknown branches fail closed.
-- AZ-5 CLAN_ADMIN exists only at clan scope. A grant without parent is valid only as the founder bootstrap (CLAN_ADMIN, clan scope).
-- AZ-6 Forged or cyclic chains grant nothing.
-- AZ-7 Revocation requires grant.revoke over the target scope and a role the revoker could delegate.
+Personal workspace actions (own notes, own personal persons/claims/media) require only clan membership (any effective grant).
 
-Pending (DB/API layer): AZ-8 grant changes are audited in the same transaction; AZ-9 a clan always keeps at least one live CLAN_ADMIN; AZ-10 all endpoints enforce `authorize()` server-side.
+## Effective grant
+A grant G is effective at time t iff:
+1. G is live at t (created ≤ t, not revoked by t, not expired by t);
+2. G's role is allowed at its scope (CLAN_ADMIN only at clan scope);
+3. if G has no parent: G is a clan-scope CLAN_ADMIN (founder bootstrap);
+4. otherwise the parent P is in the same clan, holds `grant.create`, may delegate G's role, its scope contains G's scope, and P is effective
+   - at t, for delegated roles: revoking or expiring P cascades to G;
+   - at G's creation time, for CLAN_ADMIN: administrators are peers, so a founder can hand over and leave.
+
+Cycles in the chain, unknown parents, and chains deeper than 50 fail closed.
+
+## Decisions
+- `authorize(subject, action, target)`: some effective grant of the subject has the action and its scope contains the target.
+- `authorizeDelegation(grantor, role, scope)`: the role is allowed at the scope, and some effective grant of the grantor has `grant.create`, lists the role as delegable, has a superset of its permissions, and contains the scope. The returned grant id becomes the new grant's parent.
+- `authorizeRevocation(actor, target)`: the actor resigns their own grant, or holds `grant.revoke` over the target's scope with a role that could delegate the target's role. A clan must keep at least one effective CLAN_ADMIN after the revocation (checked in the API under a lock).
+- Invitations re-run `authorizeDelegation` for the inviter at acceptance time.
+
+## Invariants
+GV-1…GV-8 in docs/domain/invariants.md.
+
+## Why not a policy engine
+Five roles and a scope tree are fully expressed by ~200 lines of pure code with exhaustive tests. OPA/Cedar/Zanzibar-style stores would add a service, a policy language and a consistency boundary without a requirement that needs them (ADR 0002). The model can later be translated into a relationship-based store (subject–role–scope tuples map directly) if cross-clan sharing or very large tenants require it.
