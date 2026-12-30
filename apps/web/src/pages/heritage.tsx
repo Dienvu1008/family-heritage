@@ -289,7 +289,7 @@ export function PersonNotes({ person }: { person: any }) {
       <form onSubmit={async e => { e.preventDefault(); if (await a.run(() => post(`/clans/${clanId}/notes`, { body, personId: person.id, visibility: vis }))) { setBody(''); list.reload(); } }}>
         <textarea aria-label="Ghi chú" value={body} onChange={e => setBody(e.target.value)} required />
         <div className="row" style={{ marginTop: '.5rem' }}>
-          <select value={vis} onChange={e => setVis(e.target.value)} style={{ maxWidth: 320 }}>
+          <select aria-label="Ai được xem ghi chú" value={vis} onChange={e => setVis(e.target.value)} style={{ maxWidth: 320 }}>
             <option value="PRIVATE">Riêng tư - chỉ mình tôi</option>
             {!person.private && can('claim.submit', person.branchId) && <option value="SHARED">Chia sẻ với người xem được hồ sơ này</option>}
           </select>

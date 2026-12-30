@@ -60,6 +60,18 @@ await batch(relRows, n => `INSERT INTO relationships (clan_id, type, person_a, p
   Array.from({ length: n }, (_, k) => `($${k * 6 + 1},$${k * 6 + 2},$${k * 6 + 3},$${k * 6 + 4},$${k * 6 + 5},$${k * 6 + 6})`).join(',')} ON CONFLICT DO NOTHING`);
 console.log(`Seeded ${N} persons, ${relRows.length} parent-child edges, ${NB} branches in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
 
+// Other clans on the same server: queries for the bench clan must not slow down with unrelated data.
+const OC = Number(process.env.BENCH_OTHER_CLANS ?? 10), OP = Number(process.env.BENCH_OTHER_PERSONS ?? 1000);
+const t1 = performance.now();
+for (let c = 0; c < OC; c++) {
+  const other = JSON.parse((await inject(T, 'POST', '/clans', { name: `Other clan ${c}` })).body).id as string;
+  await batch(Array.from({ length: OP }, (_, i) => [randomUUID(), other, null, reg.accountId, `Trần Thị ${c}-${i.toString(36)}`, 'FEMALE']),
+    n => `INSERT INTO persons (id, clan_id, branch_id, owner_id, full_name, sex) VALUES ${
+      Array.from({ length: n }, (_, k) => `($${k * 6 + 1},$${k * 6 + 2},$${k * 6 + 3},$${k * 6 + 4},$${k * 6 + 5},$${k * 6 + 6})`).join(',')}`);
+}
+if (OC) console.log(`Seeded ${OC} other clans x ${OP} persons in ${((performance.now() - t1) / 1000).toFixed(1)} s`);
+await db.query('ANALYZE');
+
 async function measure(name: string, runs: number, fn: (i: number) => Promise<unknown>) {
   const times: number[] = [];
   for (let i = 0; i < runs; i++) { const s = performance.now(); await fn(i); times.push(performance.now() - s); }
@@ -86,6 +98,29 @@ for (let i = 0; i < NG; i++) grants.push({ id: `g${i}`, subjectId: `u${i}`, role
 await measure(`authorize() with ${NG} grants, ${NB} branches`, 200, async i => authorize(grants, tree, `u${i % NG}`, 'person.edit', { clanId: clan, branchId: branches[(i * 13) % NB]! }));
 await measure('effectiveGrants() (chain validation)', 200, async () => effectiveGrants(grants, tree, new Date()));
 await measure('full request authz context (load + validate)', 50, () => inject(T, 'GET', `/clans/${clan}/me`));
+
+// Bulk reads used by offline download and export.
+const subtree = branches[Math.min(5, NB - 1)]!;
+await measure('offline snapshot (one branch subtree)', 5, () => inject(T, 'GET', `/clans/${clan}/offline-snapshot?branchId=${subtree}`));
+await measure(`GEDCOM export (${N} persons)`, 3, () => inject(T, 'GET', `/clans/${clan}/export.ged`));
+
+// Concurrency: many family members browsing at once (in-process; measures server + database work).
+async function concurrent(name: string, total: number, width: number, fn: (i: number) => Promise<unknown>) {
+  const times: number[] = []; let next = 0;
+  const s = performance.now();
+  await Promise.all(Array.from({ length: width }, async () => {
+    while (next < total) { const i = next++; const a = performance.now(); await fn(i); times.push(performance.now() - a); }
+  }));
+  const wall = (performance.now() - s) / 1000;
+  times.sort((a, b) => a - b);
+  const p = (q: number) => times[Math.min(times.length - 1, Math.floor(q * times.length))]!.toFixed(1);
+  console.log(`${name.padEnd(44)} p50 ${p(0.5).padStart(7)} ms   p95 ${p(0.95).padStart(7)} ms   ${(total / wall).toFixed(0)} req/s (n=${total}, ${width} parallel)`);
+}
+const mixed = (i: number) => i % 3 === 0 ? inject(T, 'GET', `/clans/${clan}/persons?q=${(i * 37).toString(36).slice(0, 2)}`)
+  : i % 3 === 1 ? inject(T, 'GET', `/clans/${clan}/persons/${ids[(i * 7) % N]}`)
+  : inject(T, 'GET', `/clans/${clan}/persons/${ids[(i * 11) % N]}/descendants?depth=3`);
+await concurrent('mixed reads (search/detail/tree)', 300, 1, mixed);
+await concurrent('mixed reads (search/detail/tree)', 300, 20, mixed);
 
 const size = await db.query<any>("SELECT pg_size_pretty(pg_database_size(current_database())) AS s");
 console.log(`Database size: ${size.rows[0].s}`);

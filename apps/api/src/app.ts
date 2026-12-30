@@ -108,7 +108,15 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   });
   if (opts.webDir) {
     const { default: fastifyStatic } = await import('@fastify/static');
-    await app.register(fastifyStatic, { root: resolvePath(opts.webDir), index: ['index.html'], wildcard: false });
+    await app.register(fastifyStatic, {
+      root: resolvePath(opts.webDir), index: ['index.html'], wildcard: false, cacheControl: false,
+      // Vite bundles in /assets/ have content hashes in their names: cache them for a year. Everything
+      // else (index.html, sw.js, manifest) is revalidated on each load so updates arrive promptly.
+      // (@fastify/static passes the Fastify reply here, not the raw ServerResponse.)
+      setHeaders: (reply: any, path: string) => {
+        reply.header('Cache-Control', /[\\/]assets[\\/]/.test(path) ? 'public, max-age=31536000, immutable' : 'no-cache');
+      },
+    });
   }
   await app.register(rateLimit, {
     global: false,
