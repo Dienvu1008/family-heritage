@@ -29,9 +29,20 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
+          load: true
+          push: false
           tags: ${{ env.IMAGE }}:${{ github.ref_name }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+      - name: Smoke test the image (starts, migrates, serves API and web client)
+        run: |
+          docker run -d --name smoke -p 3000:3000 -e NODE_ENV=development -e PGLITE_DIR=memory:// "$IMAGE:$GITHUB_REF_NAME"
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:3000/healthz && break; sleep 2; done
+          curl -fsS http://127.0.0.1:3000/healthz | grep -q '"ok":true'
+          curl -fsS http://127.0.0.1:3000/ | grep -q '<div id="root">'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/me)" = "401"
+          docker logs smoke | tail -n 20
+          docker rm -f smoke
+      - run: docker push "$IMAGE:$GITHUB_REF_NAME"
       - name: GitHub release
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
