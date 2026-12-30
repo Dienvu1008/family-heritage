@@ -34,7 +34,7 @@ export interface PickedFile {
   /** Binary accepted by this platform's fetch (Blob, ArrayBuffer, React Native { uri, type, name }). */
   data: unknown;
 }
-export type FileKind = 'image' | 'audio' | 'video' | 'document';
+export type FileKind = 'image' | 'audio' | 'video' | 'document' | 'genealogy';
 export interface MediaPicker {
   pickFile(kinds: FileKind[]): Promise<PickedFile | null>;
   /** Camera capture where available (mobile). */

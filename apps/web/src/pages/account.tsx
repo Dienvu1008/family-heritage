@@ -18,6 +18,7 @@ export function Account() {
         <p><strong>{me?.displayName}</strong> · {me?.email} {me?.emailVerified ? '(đã xác nhận)' : '(chưa xác nhận)'}</p>
       </div>
       <Mfa enabled={!!me?.mfaEnabled} onChange={refresh} />
+      <Deletion />
       <div className="card">
         <h2>Thiết bị đang đăng nhập</h2>
         <p className="muted">Nếu mất điện thoại hoặc máy tính, hãy đăng xuất thiết bị đó tại đây.</p>
@@ -36,6 +37,39 @@ export function Account() {
         <p>{revoke?.clientLabel || 'Thiết bị'} sẽ phải đăng nhập lại.</p>
       </Confirm>
     </main>
+  );
+}
+
+function Deletion() {
+  const d = useLoad(() => client.request<any>('GET', '/account/deletion'), []);
+  const [password, setPassword] = useState(''); const [confirm, setConfirm] = useState('');
+  const a = useAction();
+  const p = d.data?.preview, req = d.data?.request;
+  return (
+    <div className="card">
+      <h2>Xoá tài khoản</h2>
+      {req?.status === 'PENDING' ? (
+        <>
+          <div className="error">Tài khoản sẽ bị xoá sau {new Date(req.executeAfter).toLocaleDateString('vi-VN')}.</div>
+          <button onClick={() => a.run(async () => { await client.request('POST', '/account/deletion/cancel'); d.reload(); })}>Huỷ yêu cầu xoá</button>
+        </>
+      ) : p && (
+        <>
+          <p>Khi xoá tài khoản: <strong>{p.personalPersons}</strong> hồ sơ riêng tư, {p.personalClaims} thông tin nháp, {p.privateNotes} ghi chú riêng và {p.personalMedia} tệp riêng sẽ bị xoá; {p.proposalsWithdrawn} đề xuất đang chờ sẽ được rút lại; quyền của bạn ở mọi dòng họ bị thu hồi.</p>
+          <p className="muted">Những gì bạn đã đóng góp cho gia phả chung ({p.sharedContributionsKept.persons} người, {p.sharedContributionsKept.claims} thông tin đã duyệt, {p.sharedContributionsKept.media} tư liệu) được giữ lại cho dòng họ, ghi là "Tài khoản đã xoá". Có 7 ngày để đổi ý.</p>
+          {p.blockers.length > 0 ? (
+            <div className="error">Chưa thể xoá: {p.blockers.map((b: any) => b.code === 'SOLE_CLAN_ADMIN' ? `bạn là quản trị viên duy nhất của "${b.clanName}" — hãy giao quyền quản trị cho người khác trước` : 'tài khoản đang bị giữ theo yêu cầu pháp lý').join('; ')}.</div>
+          ) : (
+            <form className="grid2" onSubmit={async e => { e.preventDefault(); if (await a.run(() => client.request('POST', '/account/deletion', { password, confirm }))) { setPassword(''); setConfirm(''); d.reload(); } }}>
+              <label className="f"><span className="f-label">Mật khẩu</span><input type="password" value={password} onChange={e => setPassword(e.target.value)} required /></label>
+              <label className="f"><span className="f-label">Gõ DELETE để xác nhận</span><input value={confirm} onChange={e => setConfirm(e.target.value)} required /></label>
+              <div><button className="danger" disabled={a.busy || confirm !== 'DELETE'}>Yêu cầu xoá tài khoản</button></div>
+            </form>
+          )}
+        </>
+      )}
+      <ErrorBox error={d.error || a.error} />
+    </div>
   );
 }
 

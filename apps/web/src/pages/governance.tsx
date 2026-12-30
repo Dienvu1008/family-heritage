@@ -7,6 +7,7 @@ import { Badge, Confirm, Empty, ErrorBox, useAction, useLoad, F } from '../ui';
 import { useClan, type Branch } from './clan';
 import { BranchSelect } from './persons';
 import { platform } from '../platform';
+import { GedcomImport } from './import';
 
 // ---- Review queue ------------------------------------------------------------------------------
 export function Review() {
@@ -220,6 +221,7 @@ export function Admin() {
       <h1>Quản lý & phân quyền</h1>
       <Branches />
       {can('clan.manage', null) && <ClanSettings />}
+      {can('person.edit') && <GedcomImport />}
       {can('invite.create') && <Invitations />}
       {can('grant.create') && <Grants />}
       <IdentityLinks />
