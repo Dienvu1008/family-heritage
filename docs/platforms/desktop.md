@@ -10,7 +10,7 @@ Why it is built this way, and what it deliberately does not do, is in
 | Identifier | `vn.familyheritage.desktop`, binary `gia-pha` |
 | Auth | Same as the web: HttpOnly session cookie inside the webview profile; MFA as on the web |
 | Offline | Same as the PWA: encrypted snapshots in the webview's IndexedDB |
-| Installers | Windows NSIS `.exe` and `.msi`; Linux `.deb` and `.AppImage`; macOS `.dmg` (configured, not built) |
+| Installers | Windows NSIS `.exe`; Linux `.deb` and `.AppImage`; macOS `.dmg` (configured, not built). No `.msi`: WiX 3 cannot encode the product name "Gia Phả" in its default code page. An MSI for enterprise deployment would need a WiX localisation file with a Unicode-capable code page, or an ASCII product name for the MSI only. |
 
 ## Behaviour
 
@@ -52,7 +52,7 @@ npx tauri build                                # installers in src-tauri/target/
 | Check | Where | Status |
 |---|---|---|
 | Rust unit tests | local (Windows) + CI Windows/Linux | see CI run |
-| Windows NSIS + MSI build, launch smoke test | CI `desktop (windows-latest)` | see CI run; artifact `desktop-Windows` |
+| Windows NSIS build, launch smoke test | CI `desktop (windows-latest)` | see CI run; artifact `desktop-Windows` |
 | Linux deb + AppImage build, launch smoke test (Xvfb) | CI `desktop (ubuntu-latest)` | see CI run; artifact `desktop-Linux` |
 | macOS build | none | **not verified** (no macOS runner or signing identity used) |
 | Sign-in and offline inside the desktop window | manual | not automated; same web code as the E2E-tested browser app |

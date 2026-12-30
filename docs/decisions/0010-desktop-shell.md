@@ -27,7 +27,7 @@ native window. The shell adds:
 3. No IPC for remote content. The app's three commands (`get_server`, `set_server`, `app_version`) are
    restricted by an app manifest and granted only to the bundled page (`capabilities/setup.json` has no
    `remote` entry). No Tauri plugin permissions are granted to any page.
-4. Native menu (change server, reload, edit), single-instance behaviour, installers (NSIS/MSI, deb/AppImage).
+4. Native menu (change server, reload, edit), single-instance behaviour, installers (NSIS, deb/AppImage).
 
 Authentication, MFA, offline snapshots (IndexedDB + non-extractable AES key) and the UI therefore behave
 exactly as in the browser, and the session stays in an HttpOnly cookie inside the webview profile.
