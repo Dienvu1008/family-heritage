@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { MediaListQuery, UploadMediaQuery } from '@fh/contracts';
 import { HttpError, SHARED_STATES, type ClanReq, type Kit } from '../kit.js';
 import { sniff } from '../storage.js';
 
@@ -48,10 +49,7 @@ export async function registerMedia(app: FastifyInstance, kit: Kit) {
     config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
   }, async (req, reply) => {
     const c = await kit.clanRequest(req);
-    const qs = z.object({
-      title: z.string().max(300).default(''), description: z.string().max(5000).default(''), filename: z.string().max(255).default(''),
-      personId: uuid.optional(), branchId: uuid.optional(), visibility: z.enum(['PERSONAL', 'SHARED']).default('SHARED'),
-    }).parse(req.query);
+    const qs = UploadMediaQuery.parse(req.query);
     const body = req.body;
     if (!Buffer.isBuffer(body) || body.length === 0) throw new HttpError(400, 'empty_upload', 'Send the file as application/octet-stream');
     const type = sniff(body);
@@ -82,7 +80,7 @@ export async function registerMedia(app: FastifyInstance, kit: Kit) {
 
   app.get('/clans/:clanId/media', async (req) => {
     const c = await kit.clanRequest(req);
-    const qs = z.object({ personId: uuid.optional() }).parse(req.query);
+    const qs = MediaListQuery.parse(req.query);
     if (qs.personId) await kit.visiblePerson(c, qs.personId);
     const r = await db.query<any>(
       `SELECT m.* FROM media m LEFT JOIN persons p ON p.id = m.person_id

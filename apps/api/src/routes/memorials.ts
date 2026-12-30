@@ -4,6 +4,7 @@ import {
   authorizeWith, memorialFromDeath, upcomingMemorials, jdFromDate, VIETNAM_UTC_OFFSET,
   type HistoricalDate, type MemorialPolicy, type SolarDate,
 } from '@fh/core';
+import { RemindersBody, SetMemorialBody, UpcomingMemorialsQuery } from '@fh/contracts';
 import { HttpError, SHARED_STATES, type ClanReq, type Kit } from '../kit.js';
 import type { Db } from '../db.js';
 
@@ -75,16 +76,7 @@ export async function registerMemorials(app: FastifyInstance, kit: Kit) {
 
   app.put('/clans/:clanId/persons/:personId/memorial', async (req) => {
     const c = await kit.clanRequest(req);
-    const b = z.discriminatedUnion('source', [
-      z.object({
-        source: z.literal('MANUAL'), lunarMonth: z.number().int().min(1).max(12), lunarDay: z.number().int().min(1).max(30), lunarLeap: z.boolean().default(false),
-      }),
-      z.object({ source: z.literal('DEATH_CLAIM') }),
-    ]).and(z.object({
-      leapPolicy: z.enum(['REGULAR_MONTH', 'LEAP_MONTH_IF_EXISTS_ELSE_REGULAR']).default('REGULAR_MONTH'),
-      day30Policy: z.enum(['LAST_DAY_OF_MONTH', 'FIRST_DAY_OF_NEXT_MONTH']).default('LAST_DAY_OF_MONTH'),
-      note: z.string().max(2000).default(''),
-    })).parse(req.body);
+    const b = SetMemorialBody.parse(req.body);
     return db.tx(async q => {
       const p = await kit.visiblePerson(c, (req.params as any).personId, q);
       if (!SHARED_STATES.includes(p.state)) throw new HttpError(422, 'person_is_private');
@@ -123,7 +115,7 @@ export async function registerMemorials(app: FastifyInstance, kit: Kit) {
 
   app.get('/clans/:clanId/memorials/upcoming', async (req) => {
     const c = await kit.clanRequest(req);
-    const qs = z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), days: z.coerce.number().int().min(1).max(400).default(60) }).parse(req.query);
+    const qs = UpcomingMemorialsQuery.parse(req.query);
     let from = localDate(kit.now());
     if (qs.from) {
       const [y, m, d] = qs.from.split('-').map(Number) as [number, number, number];
@@ -136,7 +128,7 @@ export async function registerMemorials(app: FastifyInstance, kit: Kit) {
 
   app.put('/clans/:clanId/reminders', async (req) => {
     const c = await kit.clanRequest(req);
-    const b = z.object({ enabled: z.boolean(), daysBefore: z.number().int().min(0).max(60).default(3) }).parse(req.body);
+    const b = RemindersBody.parse(req.body);
     if (b.enabled) {
       await db.query(`INSERT INTO reminder_subscriptions (account_id, clan_id, days_before) VALUES ($1,$2,$3)
         ON CONFLICT (account_id, clan_id) DO UPDATE SET days_before = EXCLUDED.days_before`, [c.acct.id, c.clanId, b.daysBefore]);

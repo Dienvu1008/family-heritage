@@ -3,11 +3,13 @@ import { post } from '../api';
 import { useMe } from '../App';
 import { href, go } from '../router';
 import { ErrorBox, useAction } from '../ui';
+import { pendingInvitation } from '@fh/client';
+import { platform } from '../platform';
 
 /** After login/registration, continue a pending invitation if there is one. */
-function continueAfterAuth() {
-  const pending = sessionStorage.getItem('fh_pending_invite');
-  if (pending) { sessionStorage.removeItem('fh_pending_invite'); go(`/invite/${pending}`); } else go('/');
+async function continueAfterAuth() {
+  const token = await pendingInvitation(platform.sessionStore).take();
+  go(token ? `/invite/${token}` : '/');
 }
 
 export function Login() {

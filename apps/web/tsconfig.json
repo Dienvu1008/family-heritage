@@ -10,7 +10,11 @@
     "skipLibCheck": true,
     "noEmit": true,
     "types": ["vite/client"],
-    "paths": { "@fh/core": ["../../packages/core/src/index.ts"] }
+    "paths": {
+      "@fh/core": ["../../packages/core/src/index.ts"],
+      "@fh/contracts": ["../../packages/contracts/src/index.ts"],
+      "@fh/client": ["../../packages/client/src/index.ts"]
+    }
   },
   "include": ["src"]
 }

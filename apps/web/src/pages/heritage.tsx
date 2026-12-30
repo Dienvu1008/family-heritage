@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import { api, ApiError, del, get, patch, post, put } from '../api';
+import { client, del, get, patch, post, put } from '../api';
+import { platform } from '../platform';
+import type { PickedFile } from '@fh/client';
 import { href } from '../router';
 import { Badge, Confirm, Empty, ErrorBox, useAction, useLoad, F } from '../ui';
 import { useClan } from './clan';
@@ -112,10 +114,10 @@ export function Graves() {
   const [q, setQ] = useState('');
   const found = useLoad(() => (q ? get<any[]>(`/clans/${clanId}/persons?q=${encodeURIComponent(q)}&limit=10`) : Promise.resolve([])), [q]);
   const a = useAction();
-  const locate = () => navigator.geolocation?.getCurrentPosition(
-    pos => setF(x => ({ ...x, latitude: pos.coords.latitude.toFixed(6), longitude: pos.coords.longitude.toFixed(6), accuracyM: String(Math.round(pos.coords.accuracy)) })),
-    () => a.setError(new ApiError(0, 'geo', 'Không lấy được vị trí. Hãy cho phép truy cập vị trí hoặc nhập toạ độ bằng tay.')),
-    { enableHighAccuracy: true, timeout: 15000 });
+  const locate = () => a.run(async () => {
+    const pos = await platform.geolocation!.current({ highAccuracy: true });
+    setF(x => ({ ...x, latitude: pos.latitude.toFixed(6), longitude: pos.longitude.toFixed(6), accuracyM: String(Math.round(pos.accuracyM)) }));
+  });
   return (
     <>
       <h1>Mộ phần</h1>
@@ -138,7 +140,7 @@ export function Graves() {
             <div><F label={<>Vĩ độ</>}><input inputMode="decimal" value={f.latitude} onChange={e => setF({ ...f, latitude: e.target.value })} /></F></div>
             <div><F label={<>Kinh độ</>}><input inputMode="decimal" value={f.longitude} onChange={e => setF({ ...f, longitude: e.target.value })} /></F></div>
           </div>
-          <button type="button" className="secondary" style={{ marginTop: '.5rem' }} onClick={locate}>📍 Lấy vị trí hiện tại (khi đang đứng tại mộ)</button>
+          {platform.geolocation && <button type="button" className="secondary" style={{ marginTop: '.5rem' }} onClick={locate}>📍 Lấy vị trí hiện tại (khi đang đứng tại mộ)</button>}
           <F label={<>Ai được xem vị trí?</>}>
           <select value={f.locationVisibility} onChange={e => setF({ ...f, locationVisibility: e.target.value })}>
             {Object.entries(VIS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -181,18 +183,20 @@ function MediaGrid({ items, onDelete }: { items: any[]; onDelete?: (m: any) => v
 
 function Upload({ personId, onDone }: { personId?: string; onDone: () => void }) {
   const { clanId } = useClan();
-  const [file, setFile] = useState<File | null>(null);
+  const [file, setFile] = useState<PickedFile | null>(null);
   const [title, setTitle] = useState(''); const [visibility, setVisibility] = useState('SHARED');
   const a = useAction();
+  if (!platform.media) return null;
   return (
     <form className="row" onSubmit={async e => {
       e.preventDefault(); if (!file) return;
-      const qs = new URLSearchParams({ title, filename: file.name, visibility, ...(personId ? { personId } : {}) });
-      if (await a.run(() => api('POST', `/clans/${clanId}/media`, undefined, { data: file, query: `?${qs}` }))) { setFile(null); setTitle(''); onDone(); }
+      const meta = { title, filename: file.name, visibility: visibility as 'SHARED' | 'PERSONAL', ...(personId ? { personId } : {}) };
+      if (await a.run(() => client.media.upload(clanId, file.data, meta))) { setFile(null); setTitle(''); onDone(); }
     }}>
-      <input type="file" accept="image/*,application/pdf,audio/*,video/*" onChange={e => setFile(e.target.files?.[0] ?? null)} aria-label="Chọn tệp" />
-      <input placeholder="Tiêu đề" value={title} onChange={e => setTitle(e.target.value)} style={{ maxWidth: 260 }} />
-      <select value={visibility} onChange={e => setVisibility(e.target.value)} style={{ maxWidth: 220 }}>
+      <button type="button" className="secondary" onClick={async () => setFile(await platform.media!.pickFile(['image', 'document', 'audio', 'video']))}>
+        {file ? `📎 ${file.name}` : 'Chọn tệp…'}</button>
+      <input placeholder="Tiêu đề" aria-label="Tiêu đề" value={title} onChange={e => setTitle(e.target.value)} style={{ maxWidth: 260 }} />
+      <select aria-label="Ai được xem" value={visibility} onChange={e => setVisibility(e.target.value)} style={{ maxWidth: 220 }}>
         <option value="SHARED">Chia sẻ</option><option value="PERSONAL">Riêng tư</option>
       </select>
       <button disabled={!file || a.busy}>{a.busy ? 'Đang tải lên…' : 'Tải lên'}</button>

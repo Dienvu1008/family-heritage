@@ -14,6 +14,16 @@ Collaborative genealogy and digital heritage platform for Vietnamese families an
 - Media archive (photos, documents, audio, video) with content validation and per-file access control.
 - GEDCOM 5.5.1 export that never includes private records or living persons' details.
 - Accessible Vietnamese web app (PWA): large text, labelled controls, clear status badges.
+- Prepared for future Android, iOS, Windows and macOS clients: domain rules, API contracts and a client SDK are shared TypeScript packages with no browser or Node dependencies ([multi-platform assessment](docs/architecture/multi-platform.md)).
+
+## Layout
+| Path | Contents |
+|---|---|
+| `packages/core` | domain rules: authorization, lunar calendar, dates, claim lifecycle |
+| `packages/contracts` | API contract: request schemas, response types, error codes, API version |
+| `packages/client` | framework-free client SDK: typed API client, platform interfaces, Vietnamese text |
+| `apps/api` | Fastify API + PostgreSQL migrations (authoritative for all clients) |
+| `apps/web` | React web app / PWA |
 
 ## Quick start (development)
 Requires Node.js 22+.
@@ -38,7 +48,7 @@ Open http://localhost:5173, register, create a clan.
 
 ## Documentation
 - Product: [requirements](docs/product/requirements.md) · [research](docs/research/research.md)
-- Architecture: [overview](docs/architecture/overview.md) · [offline](docs/architecture/offline.md) · [decisions](docs/decisions)
+- Architecture: [overview](docs/architecture/overview.md) · [multi-platform](docs/architecture/multi-platform.md) · [offline](docs/architecture/offline.md) · [decisions](docs/decisions)
 - Domain: [model, glossary, state machines](docs/domain/domain-model.md) · [invariants](docs/domain/invariants.md) · [lunar calendar](docs/domain/lunar-calendar.md)
 - Governance: [authorization](docs/governance/authorization.md)
 - Security: [threat model](docs/security/threat-model.md) · [privacy model](docs/security/privacy-model.md) · [SECURITY.md](SECURITY.md)

@@ -1,30 +1,21 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { CLAIM_FIELDS, SHARED_CLAIM_STATUS, nextStatus, type ClaimField, type ClaimStatus, type ClaimTransition } from '@fh/core';
 import {
-  CLAIM_FIELDS, CONFIDENCE, DATE_FIELDS, SHARED_CLAIM_STATUS, DateValidationError, nextStatus, validateHistoricalDate,
-  type ClaimField, type ClaimStatus, type ClaimTransition,
-} from '@fh/core';
+  AddEvidenceBody, ClaimValueError, CreateClaimBody, CreateSourceBody, ReviewClaimBody,
+  parseClaimValue as parseValue, parseHistoricalDate,
+} from '@fh/contracts';
 import { HttpError, SHARED_STATES, type ClanReq, type Kit } from '../kit.js';
 import type { Queryable } from '../db.js';
 
-export const historicalDate = z.object({
-  calendar: z.enum(['SOLAR', 'LUNAR']), year: z.number().int(), month: z.number().int().nullish(), day: z.number().int().nullish(),
-  leap: z.boolean().optional(), qualifier: z.enum(['EXACT', 'ABOUT', 'BEFORE', 'AFTER']).default('EXACT'), original: z.string().max(500).nullish(),
-});
-
+/** Shared validation (@fh/contracts) mapped to the API's error format: impossible dates are 422. */
 export function parseDate(v: unknown) {
-  try { return validateHistoricalDate(historicalDate.parse(v)); }
-  catch (e) { if (e instanceof DateValidationError) throw new HttpError(422, 'invalid_date', e.message); throw e; }
+  try { return parseHistoricalDate(v); }
+  catch (e) { if (e instanceof ClaimValueError) throw new HttpError(422, 'invalid_date', e.message); throw e; }
 }
-
-/** Normalise and validate the claim value for a field. The value is separate from its reliability. */
 export function parseClaimValue(field: ClaimField, raw: unknown): Record<string, unknown> {
-  const v = z.record(z.string(), z.unknown()).parse(raw);
-  if (DATE_FIELDS.has(field)) return { date: parseDate(v.date) };
-  if (field === 'SEX') return { sex: z.enum(['MALE', 'FEMALE', 'OTHER', 'UNKNOWN']).parse(v.sex) };
-  if (field === 'GENERATION_NUMBER' || field === 'ORDER_AMONG_SIBLINGS') return { number: z.number().int().min(0).max(500).parse(v.number) };
-  const max = field === 'BIOGRAPHY' ? 20000 : 500;
-  return { text: z.string().trim().min(1).max(max).parse(v.text) };
+  try { return parseValue(field, raw); }
+  catch (e) { if (e instanceof ClaimValueError) throw new HttpError(422, 'invalid_date', e.message); throw e; }
 }
 
 const claimDto = (r: any) => ({
@@ -41,10 +32,7 @@ export async function registerClaims(app: FastifyInstance, kit: Kit) {
 
   app.post('/clans/:clanId/sources', async (req, reply) => {
     const c = await kit.clanRequest(req);
-    const b = z.object({
-      kind: z.enum(['GENEALOGY_BOOK', 'DOCUMENT', 'CIVIL_RECORD', 'GRAVESTONE', 'ORAL', 'PHOTO', 'OTHER']),
-      title: z.string().trim().min(1).max(300), citation: z.string().max(5000).default(''), mediaId: uuid.nullish(),
-    }).parse(req.body);
+    const b = CreateSourceBody.parse(req.body);
     if (!canSubmitAnywhere(c)) throw new HttpError(403, 'forbidden', 'Missing permission claim.submit');
     if (b.mediaId) {
       const m = await db.query<any>("SELECT owner_id, visibility FROM media WHERE id=$1 AND clan_id=$2 AND deleted_at IS NULL", [b.mediaId, c.clanId]);
@@ -102,13 +90,7 @@ export async function registerClaims(app: FastifyInstance, kit: Kit) {
 
   app.post('/clans/:clanId/persons/:personId/claims', async (req, reply) => {
     const c = await kit.clanRequest(req);
-    const b = z.object({
-      field: z.enum(CLAIM_FIELDS), value: z.unknown(), confidence: z.enum(CONFIDENCE).default('REPORTED'),
-      note: z.string().max(5000).default(''), status: z.enum(['PERSONAL', 'PROPOSED']).default('PROPOSED'),
-      sources: z.array(z.object({ sourceId: uuid, note: z.string().max(2000).default('') })).max(20).default([]),
-      /** Reviewers may record and approve in one step; still a claim + review, never a silent overwrite. */
-      approveReason: z.string().trim().min(1).max(2000).optional(),
-    }).parse(req.body);
+    const b = CreateClaimBody.parse(req.body);
     const value = parseClaimValue(b.field, b.value);
     const out = await db.tx(async q => {
       const person = await kit.visiblePerson(c, (req.params as any).personId, q);
@@ -206,7 +188,7 @@ export async function registerClaims(app: FastifyInstance, kit: Kit) {
 
   app.post('/clans/:clanId/claims/:claimId/review', async (req) => {
     const c = await kit.clanRequest(req);
-    const b = z.object({ decision: z.enum(['APPROVE', 'REJECT']), reason: z.string().trim().min(1).max(2000) }).parse(req.body);
+    const b = ReviewClaimBody.parse(req.body);
     const out = await db.tx(async q => {
       const { claim, person } = await loadClaim(c, (req.params as any).claimId, q, true);
       c.require('claim.review', person.branch_id);
@@ -225,7 +207,7 @@ export async function registerClaims(app: FastifyInstance, kit: Kit) {
 
   app.post('/clans/:clanId/claims/:claimId/evidence', async (req, reply) => {
     const c = await kit.clanRequest(req);
-    const b = z.object({ sourceId: uuid, note: z.string().max(2000).default('') }).parse(req.body);
+    const b = AddEvidenceBody.parse(req.body);
     await db.tx(async q => {
       const { claim, person } = await loadClaim(c, (req.params as any).claimId, q);
       // Authors may document their own drafts and proposals; changing the support of an official or

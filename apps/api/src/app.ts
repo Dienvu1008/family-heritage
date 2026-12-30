@@ -2,7 +2,12 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { resolve as resolvePath } from 'node:path';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
-import { z, ZodError } from 'zod';
+import { ZodError } from 'zod';
+import {
+  API_VERSION, MIN_CLIENT_API_VERSION, Id, RegisterBody, LoginBody, ChangePasswordBody, ResetRequestBody, ResetConfirmBody, TokenBody,
+  CreateClanBody, CreateBranchBody, CreatePersonBody, UpdatePersonBody, PersonSearchQuery, TreeQuery, CreateRelationshipBody,
+  RelationshipCertaintyBody, CreateGrantBody, RevokeGrantBody, AuditQuery, PARENT_SUBTYPES, SPOUSE_SUBTYPES,
+} from '@fh/contracts';
 import {
   authorizeWith, authorizeDelegation, authorizeRevocation, effectiveGrants, mapBranchTree, ROLES,
   type Action, type BranchTree, type Grant, type Role, type Scope,
@@ -56,9 +61,7 @@ export function capExpiry(requested: Date | null, parent: Grant): Date | null {
   return requested && requested < parent.expiresAt ? requested : parent.expiresAt;
 }
 
-const email = z.email().transform(s => s.trim().toLowerCase());
-const password = z.string().min(10).max(200);
-const uuid = z.uuid();
+const uuid = Id;
 
 export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const { db } = opts;
@@ -138,7 +141,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const DUMMY_HASH = await hashPassword('dummy-password-for-timing');
 
   app.post('/auth/register', authLimit, async (req, reply) => {
-    const b = z.object({ email, password, displayName: z.string().trim().min(1).max(200) }).parse(req.body);
+    const b = RegisterBody.parse(req.body);
     try {
       const r = await db.tx(async q => {
         const ins = await q.query<any>('INSERT INTO accounts (email, password_hash, display_name) VALUES ($1,$2,$3) RETURNING id',
@@ -155,7 +158,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   });
 
   app.post('/auth/login', authLimit, async (req, reply) => {
-    const b = z.object({ email, password: z.string().max(200) }).parse(req.body);
+    const b = LoginBody.parse(req.body);
     const r = await db.query<any>('SELECT id, password_hash FROM accounts WHERE email = $1', [b.email]);
     const row = r.rows[0];
     const ok = await verifyPassword(b.password, row?.password_hash ?? DUMMY_HASH); // constant work either way
@@ -182,7 +185,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   app.post('/auth/change-password', authLimit, async (req, reply) => {
     const acct = await authenticate(req);
-    const b = z.object({ currentPassword: z.string().max(200), newPassword: password }).parse(req.body);
+    const b = ChangePasswordBody.parse(req.body);
     const r = await db.query<any>('SELECT password_hash FROM accounts WHERE id=$1', [acct.id]);
     if (!(await verifyPassword(b.currentPassword, r.rows[0].password_hash))) throw new HttpError(401, 'invalid_credentials');
     const t = sessionToken(req)!;
@@ -195,7 +198,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   // Account recovery: single-use, 1-hour token by email. The response never reveals whether the email exists.
   app.post('/auth/password-reset/request', authLimit, async (req, reply) => {
-    const b = z.object({ email }).parse(req.body);
+    const b = ResetRequestBody.parse(req.body);
     const r = await db.query<any>('SELECT id FROM accounts WHERE email=$1', [b.email]);
     // Per-account throttle (inbox flooding): at most 3 reset mails per hour.
     const recent = r.rows[0]
@@ -212,7 +215,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   });
 
   app.post('/auth/password-reset/confirm', authLimit, async (req, reply) => {
-    const b = z.object({ token: z.string().min(20).max(200), newPassword: password }).parse(req.body);
+    const b = ResetConfirmBody.parse(req.body);
     await db.tx(async q => {
       const r = await q.query<any>('SELECT * FROM password_resets WHERE token_hash=$1 FOR UPDATE', [hashToken(b.token)]);
       const pr = r.rows[0];
@@ -237,7 +240,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   }
 
   app.post('/auth/verify-email', authLimit, async (req, reply) => {
-    const b = z.object({ token: z.string().min(20).max(200) }).parse(req.body);
+    const b = TokenBody.parse(req.body);
     await db.tx(async q => {
       const r = await q.query<any>('SELECT v.*, a.email AS current_email FROM email_verifications v JOIN accounts a ON a.id=v.account_id WHERE v.token_hash=$1 FOR UPDATE OF v', [hashToken(b.token)]);
       const v = r.rows[0];
@@ -316,7 +319,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   // ---- clans & branches -------------------------------------------------------
   app.post('/clans', async (req, reply) => {
     const acct = await authenticate(req);
-    const b = z.object({ name: z.string().trim().min(1).max(200), description: z.string().max(5000).default('') }).parse(req.body);
+    const b = CreateClanBody.parse(req.body);
     const out = await db.tx(async q => {
       const c = await q.query<any>('INSERT INTO clans (name, description, created_by) VALUES ($1,$2,$3) RETURNING id', [b.name, b.description, acct.id]);
       const clanId = c.rows[0].id as string;
@@ -349,7 +352,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   app.post('/clans/:clanId/branches', async (req, reply) => {
     const c = await clanRequest(req);
-    const b = z.object({ name: z.string().trim().min(1).max(200), parentId: uuid.nullable().default(null) }).parse(req.body);
+    const b = CreateBranchBody.parse(req.body);
     c.checkBranch(b.parentId);
     c.require('branch.manage', b.parentId); // managing under a parent; root branches need clan scope
     const out = await db.tx(async q => {
@@ -369,11 +372,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   app.post('/clans/:clanId/persons', async (req, reply) => {
     const c = await clanRequest(req);
-    const b = z.object({
-      fullName: z.string().trim().min(1).max(300), givenName: z.string().max(200).nullish(), familyName: z.string().max(200).nullish(),
-      sex: z.enum(['MALE', 'FEMALE', 'OTHER', 'UNKNOWN']).default('UNKNOWN'), branchId: uuid.nullable().default(null),
-      isDeceased: z.boolean().nullish(), state: z.enum(['PERSONAL', 'SHARED']).default('SHARED'),
-    }).parse(req.body);
+    const b = CreatePersonBody.parse(req.body);
     c.checkBranch(b.branchId);
     if (b.state === 'SHARED') c.require('person.edit', b.branchId);
     else if (b.branchId) c.require('person.read', b.branchId); // personal workspace: any member, inside readable scope
@@ -392,7 +391,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   app.get('/clans/:clanId/persons', async (req) => {
     const c = await clanRequest(req);
-    const qs = z.object({ q: z.string().trim().max(100).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }).parse(req.query);
+    const qs = PersonSearchQuery.parse(req.query);
     const like = qs.q ? `%${qs.q.toLowerCase().replace(/[\\%_]/g, m => '\\' + m)}%` : '%';
     const r = await db.query(
       `SELECT p.* FROM persons p WHERE ${VISIBLE()} AND lower(p.full_name) LIKE $5 ESCAPE '\\' ORDER BY p.full_name LIMIT $6`,
@@ -416,7 +415,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   async function walk(req: FastifyRequest, dir: 'up' | 'down') {
     const c = await clanRequest(req);
     const start = await visiblePerson(c, (req.params as any).personId);
-    const depth = z.object({ depth: z.coerce.number().int().min(1).max(30).default(10) }).parse(req.query).depth;
+    const depth = TreeQuery.parse(req.query).depth;
     const [from, to] = dir === 'up' ? ['person_b', 'person_a'] : ['person_a', 'person_b'];
     const nodes = await db.query<any>(
       `WITH RECURSIVE walk(id, depth) AS (
@@ -440,14 +439,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   // ---- relationships ---------------------------------------------------------
   app.post('/clans/:clanId/relationships', async (req, reply) => {
     const c = await clanRequest(req);
-    const b = z.object({
-      type: z.enum(['PARENT_CHILD', 'SPOUSE']), personA: uuid, personB: uuid,
-      subtype: z.enum(['BIOLOGICAL', 'ADOPTIVE', 'STEP', 'FOSTER', 'UNKNOWN', 'MARRIAGE', 'PARTNERSHIP']).default('UNKNOWN'),
-      certainty: z.enum(['OFFICIAL', 'REPORTED', 'UNCERTAIN', 'DISPUTED']).default('REPORTED'),
-      startDate: z.string().max(40).nullish(), endDate: z.string().max(40).nullish(), note: z.string().max(2000).default(''),
-    }).parse(req.body);
+    const b = CreateRelationshipBody.parse(req.body);
     if (b.personA === b.personB) throw new HttpError(422, 'self_relationship');
-    const validSub = b.type === 'PARENT_CHILD' ? ['BIOLOGICAL', 'ADOPTIVE', 'STEP', 'FOSTER', 'UNKNOWN'] : ['MARRIAGE', 'PARTNERSHIP', 'UNKNOWN'];
+    const validSub: readonly string[] = b.type === 'PARENT_CHILD' ? PARENT_SUBTYPES : SPOUSE_SUBTYPES;
     if (!validSub.includes(b.subtype)) throw new HttpError(422, 'invalid_subtype');
 
     const out = await db.tx(async q => {
@@ -518,7 +512,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   /** Certainty changes keep the edge (history is never deleted) and are audited with a reason. */
   app.post('/clans/:clanId/relationships/:id/certainty', async (req) => {
     const c = await clanRequest(req);
-    const b = z.object({ certainty: z.enum(['OFFICIAL', 'REPORTED', 'UNCERTAIN', 'DISPUTED']), reason: z.string().trim().min(1).max(2000) }).parse(req.body);
+    const b = RelationshipCertaintyBody.parse(req.body);
     const id = uuid.safeParse((req.params as any).id);
     if (!id.success) throw new HttpError(404, 'not_found');
     return db.tx(async q => {
@@ -538,7 +532,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   /** Publish a personal person into the shared tree, or move a person to another branch. */
   app.patch('/clans/:clanId/persons/:personId', async (req) => {
     const c = await clanRequest(req);
-    const b = z.object({ state: z.literal('SHARED').optional(), branchId: uuid.nullable().optional(), reason: z.string().max(1000).optional() }).parse(req.body);
+    const b = UpdatePersonBody.parse(req.body);
     return db.tx(async q => {
       const p = await visiblePerson(c, (req.params as any).personId, q);
       const targetBranch = b.branchId !== undefined ? b.branchId : p.branch_id;
@@ -578,10 +572,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   // ---- grants (delegation) ----------------------------------------------------
   app.post('/clans/:clanId/grants', async (req, reply) => {
     const c = await clanRequest(req);
-    const b = z.object({
-      subjectEmail: email, role: z.enum(ROLES), branchId: uuid.nullable().default(null),
-      expiresAt: z.coerce.date().nullish(), reason: z.string().max(500).optional(),
-    }).parse(req.body);
+    const b = CreateGrantBody.parse(req.body);
     c.checkBranch(b.branchId);
     if (b.expiresAt && b.expiresAt <= now()) throw new HttpError(422, 'expiry_in_past');
     // Cheap pre-check so callers without any delegation right learn nothing about accounts.
@@ -626,11 +617,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   app.post('/clans/:clanId/grants/:grantId/revoke', async (req, reply) => {
     const c = await clanRequest(req);
     const grantId = uuid.safeParse((req.params as any).grantId);
-    const b = z.object({
-      reason: z.string().max(500).optional(),
-      /** Also revoke administrator grants this admin issued (and theirs, recursively), e.g. after misuse. */
-      cascadeAdmins: z.boolean().default(false),
-    }).parse(req.body ?? {});
+    const b = RevokeGrantBody.parse(req.body ?? {});
     if (!grantId.success || !c.ctx.grants.some(g => g.id === grantId.data)) throw new HttpError(404, 'not_found');
     await db.tx(async q => {
       await q.query('SELECT pg_advisory_xact_lock(hashtext($1))', [c.clanId]);
@@ -666,7 +653,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   app.get('/clans/:clanId/audit', async (req) => {
     const c = await clanRequest(req);
     c.require('audit.read', null); // clan-wide only; audit rows are not branch-scoped yet
-    const qs = z.object({ before: z.coerce.number().int().positive().optional(), limit: z.coerce.number().int().min(1).max(500).default(200) }).parse(req.query);
+    const qs = AuditQuery.parse(req.query);
     const r = await db.query(
       `SELECT id, actor_id AS "actorId", action, target_type AS "targetType", target_id AS "targetId", before, after, reason, at
        FROM audit_log WHERE clan_id = $1 AND ($2::bigint IS NULL OR id < $2) ORDER BY id DESC LIMIT $3`,
@@ -688,6 +675,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   await registerMedia(app, kit);
   await registerNotes(app, kit);
   await registerExport(app, kit);
+
+  /** Public: lets any client (web, mobile, desktop) check compatibility before use. */
+  app.get('/meta', async () => ({ apiVersion: API_VERSION, minClientApiVersion: MIN_CLIENT_API_VERSION }));
 
   app.get('/healthz', async () => {
     await db.query('SELECT 1');

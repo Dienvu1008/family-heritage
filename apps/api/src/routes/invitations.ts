@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authorizeDelegation, authorizeWith, ROLES, ROLE_PERMISSIONS, scopeContains, type Role } from '@fh/core';
+import { AcceptInvitationBody, CreateInvitationBody, PersonLinkDecisionBody, TokenBody } from '@fh/contracts';
 import { HttpError, SHARED_STATES, type Kit } from '../kit.js';
 import { hashToken, newToken } from '../security.js';
 
@@ -24,11 +25,7 @@ export async function registerInvitations(app: FastifyInstance, kit: Kit) {
 
   app.post('/clans/:clanId/invitations', async (req, reply) => {
     const c = await kit.clanRequest(req);
-    const b = z.object({
-      role: z.enum(ROLES).default('VIEWER'), branchId: uuid.nullable().default(null),
-      email: z.email().transform(s => s.trim().toLowerCase()).nullish(), personId: uuid.nullish(),
-      message: z.string().max(1000).default(''), expiresInDays: z.number().int().min(1).max(30).default(14),
-    }).parse(req.body);
+    const b = CreateInvitationBody.parse(req.body);
     c.checkBranch(b.branchId);
     c.require('invite.create', b.branchId);
     const d = authorizeDelegation(c.ctx.grants, c.ctx.tree, c.acct.id, b.role, c.scope(b.branchId), kit.now());
@@ -82,7 +79,7 @@ export async function registerInvitations(app: FastifyInstance, kit: Kit) {
     return reply.status(204).send();
   });
 
-  const tokenBody = z.object({ token: z.string().min(20).max(200) });
+  const tokenBody = TokenBody;
   async function byToken(q: typeof db | any, token: string, lock = false) {
     const r = await q.query(`SELECT * FROM invitations WHERE token_hash=$1${lock ? ' FOR UPDATE' : ''}`, [hashToken(token)]);
     if (!r.rows[0]) throw new HttpError(404, 'invitation_not_found');
@@ -107,7 +104,7 @@ export async function registerInvitations(app: FastifyInstance, kit: Kit) {
 
   app.post('/invitations/accept', publicLimit, async (req) => {
     const acct = await kit.authenticate(req);
-    const b = tokenBody.extend({ linkPerson: z.boolean().default(true) }).parse(req.body);
+    const b = AcceptInvitationBody.parse(req.body);
     return db.tx(async q => {
       const inv = await byToken(q, b.token, true);
       const s = status(inv, kit.now());
@@ -204,7 +201,7 @@ export async function registerInvitations(app: FastifyInstance, kit: Kit) {
 
   app.post('/clans/:clanId/person-links/:id/decide', async (req) => {
     const c = await kit.clanRequest(req);
-    const b = z.object({ decision: z.enum(['VERIFIED', 'REJECTED', 'REVOKED']) }).parse(req.body);
+    const b = PersonLinkDecisionBody.parse(req.body);
     const id = uuid.safeParse((req.params as any).id);
     if (!id.success) throw new HttpError(404, 'not_found');
     return db.tx(async q => {

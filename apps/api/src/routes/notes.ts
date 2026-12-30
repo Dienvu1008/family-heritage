@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { CreateNoteBody, UpdateNoteBody } from '@fh/contracts';
 import { HttpError, SHARED_STATES, type Kit } from '../kit.js';
 
 /**
@@ -28,7 +29,7 @@ export async function registerNotes(app: FastifyInstance, kit: Kit) {
 
   app.post('/clans/:clanId/notes', async (req, reply) => {
     const c = await kit.clanRequest(req);
-    const b = z.object({ body: z.string().trim().min(1).max(20000), personId: uuid.nullish(), visibility: z.enum(['PRIVATE', 'SHARED']).default('PRIVATE') }).parse(req.body);
+    const b = CreateNoteBody.parse(req.body);
     if (b.visibility === 'SHARED' && !b.personId) throw new HttpError(422, 'shared_note_requires_person');
     if (b.personId) {
       const p = await kit.visiblePerson(c, b.personId);
@@ -53,7 +54,7 @@ export async function registerNotes(app: FastifyInstance, kit: Kit) {
 
   app.patch('/clans/:clanId/notes/:id', async (req) => {
     const { note } = await own(req);
-    const b = z.object({ body: z.string().trim().min(1).max(20000) }).parse(req.body);
+    const b = UpdateNoteBody.parse(req.body);
     const r = await db.query<any>('UPDATE notes SET body=$2, updated_at=$3 WHERE id=$1 RETURNING *', [note.id, b.body, kit.now()]);
     return dto(r.rows[0]);
   });

@@ -1,5 +1,7 @@
 import { createContext, useContext, type ReactElement } from 'react';
-import { get } from '../api';
+import { client } from '../api';
+import { permissionView } from '@fh/client';
+import type { Branch, ClanMe } from '@fh/contracts';
 import { ROLE_LABEL } from '../labels';
 import { href } from '../router';
 import { ErrorBox, useLoad } from '../ui';
@@ -8,12 +10,8 @@ import { TreePage } from './tree';
 import { Memorials, Graves, Media, Notes } from './heritage';
 import { Review, Admin, Audit } from './governance';
 
-export interface Branch { id: string; parentId: string | null; name: string }
-export interface ClanInfo {
-  clan: { id: string; name: string; description: string };
-  roles: Array<{ id: string; role: string; branchId: string | null }>;
-  permissions: { clan: string[]; branches: Record<string, string[]> };
-}
+export type { Branch };
+export type ClanInfo = ClanMe;
 interface Ctx { clanId: string; info: ClanInfo; branches: Branch[]; reloadBranches: () => void; base: string;
   /** UI hint only: whether the user holds `action` at a branch (or anywhere if branchId is undefined). */
   can: (action: string, branchId?: string | null) => boolean; branchName: (id: string | null) => string }
@@ -21,16 +19,12 @@ const ClanCtx = createContext<Ctx | null>(null);
 export const useClan = () => useContext(ClanCtx)!;
 
 export function ClanShell({ clanId, rest }: { clanId: string; rest: string[] }) {
-  const info = useLoad(() => get<ClanInfo>(`/clans/${clanId}/me`), [clanId]);
-  const branches = useLoad(() => get<Branch[]>(`/clans/${clanId}/branches`), [clanId]);
+  const info = useLoad(() => client.clans.me(clanId), [clanId]);
+  const branches = useLoad(() => client.clans.branches(clanId), [clanId]);
   if (info.error) return <main><ErrorBox error={info.error} /><a href={href('/')}>Về danh sách dòng họ</a></main>;
   if (!info.data || !branches.data) return <main><p>Đang tải…</p></main>;
-  const p = info.data.permissions;
-  const can = (action: string, branchId?: string | null) =>
-    branchId === undefined
-      ? p.clan.includes(action) || Object.values(p.branches).some(a => a.includes(action))
-      : branchId === null ? p.clan.includes(action) : (p.branches[branchId] ?? []).includes(action);
-  const branchName = (id: string | null) => (id ? branches.data!.find(b => b.id === id)?.name ?? '?' : 'Toàn dòng họ');
+  // Permission hints come from the shared client logic; the server enforces every action.
+  const { can, branchName } = permissionView(info.data, branches.data);
   const base = `/clans/${clanId}`;
   const ctx: Ctx = { clanId, info: info.data, branches: branches.data, reloadBranches: branches.reload, base, can, branchName };
 

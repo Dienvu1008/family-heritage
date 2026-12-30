@@ -4,6 +4,8 @@ import { useMe } from '../App';
 import { ROLE_HELP, ROLE_LABEL } from '../labels';
 import { go, href } from '../router';
 import { ErrorBox, useAction, useLoad } from '../ui';
+import { pendingInvitation } from '@fh/client';
+import { platform } from '../platform';
 
 /** Invitation landing page. The link (or QR code) only identifies the invitation; it never logs anyone in. */
 export function Invite({ token }: { token: string }) {
@@ -12,7 +14,7 @@ export function Invite({ token }: { token: string }) {
   const [linkPerson, setLinkPerson] = useState(true);
   const a = useAction();
   const [declined, setDeclined] = useState(false);
-  const needAuth = (path: string) => { sessionStorage.setItem('fh_pending_invite', token); go(path); };
+  const needAuth = async (path: string) => { await pendingInvitation(platform.sessionStore).remember(token); go(path); };
   if (pv.error) return <main><ErrorBox error={pv.error} /></main>;
   const i = pv.data;
   if (!i) return <main><p>Đang tải lời mời…</p></main>;

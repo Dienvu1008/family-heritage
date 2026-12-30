@@ -19,7 +19,8 @@ jobs:
         run: |
           mkdir -p out
           tar -czf out/family-heritage-${GITHUB_REF_NAME}.tar.gz package.json package-lock.json \
-            packages/core/package.json packages/core/dist apps/api/package.json apps/api/dist apps/api/migrations apps/web/dist
+            packages/core/package.json packages/core/dist packages/contracts/package.json packages/contracts/dist \
+            packages/client/package.json packages/client/dist apps/api/package.json apps/api/dist apps/api/migrations apps/web/dist
           sha256sum out/*.tar.gz > out/SHA256SUMS
       - name: Image name (registry names must be lower-case)
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"

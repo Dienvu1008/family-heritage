@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { HttpError, SHARED_STATES, type ClanReq, type Kit } from '../kit.js';
 import type { Queryable } from '../db.js';
-import { historicalDate, parseDate } from './claims.js';
+import { CreateGraveBody, GraveEventBody, UpdateGraveBody } from '@fh/contracts';
+import { parseDate } from './claims.js';
 
 /**
  * Location privacy (INV-PR-4):
@@ -31,13 +32,6 @@ export function presentLocation(g: any, exact: boolean) {
 export async function registerGraves(app: FastifyInstance, kit: Kit) {
   const { db } = kit;
   const uuid = z.uuid();
-  const fields = {
-    cemetery: z.string().max(300), address: z.string().max(500),
-    latitude: z.number().min(-90).max(90).nullable(), longitude: z.number().min(-180).max(180).nullable(),
-    accuracyM: z.number().int().min(0).max(100000).nullable(),
-    locationVisibility: z.enum(['HIDDEN', 'RESTRICTED', 'MEMBERS']),
-    accessInstructions: z.string().max(5000), description: z.string().max(10000),
-  };
 
   const canSeeBranch = (c: ClanReq, b: string | null) => b === null || c.readAll || c.readBranches.includes(b);
 
@@ -71,12 +65,7 @@ export async function registerGraves(app: FastifyInstance, kit: Kit) {
 
   app.post('/clans/:clanId/graves', async (req, reply) => {
     const c = await kit.clanRequest(req);
-    const b = z.object({
-      branchId: uuid.nullable().default(null), cemetery: fields.cemetery.default(''), address: fields.address.default(''),
-      latitude: fields.latitude.default(null), longitude: fields.longitude.default(null), accuracyM: fields.accuracyM.default(null),
-      locationVisibility: fields.locationVisibility.default('RESTRICTED'), accessInstructions: fields.accessInstructions.default(''),
-      description: fields.description.default(''), personIds: z.array(uuid).max(50).default([]),
-    }).parse(req.body);
+    const b = CreateGraveBody.parse(req.body);
     if ((b.latitude === null) !== (b.longitude === null)) throw new HttpError(422, 'incomplete_coordinates');
     c.checkBranch(b.branchId);
     c.require('person.edit', b.branchId);
@@ -95,11 +84,7 @@ export async function registerGraves(app: FastifyInstance, kit: Kit) {
 
   app.patch('/clans/:clanId/graves/:id', async (req) => {
     const c = await kit.clanRequest(req);
-    const b = z.object({
-      cemetery: fields.cemetery, address: fields.address, latitude: fields.latitude, longitude: fields.longitude, accuracyM: fields.accuracyM,
-      locationVisibility: fields.locationVisibility, accessInstructions: fields.accessInstructions, description: fields.description,
-      addPersonIds: z.array(uuid).max(50), reason: z.string().max(1000),
-    }).partial().parse(req.body);
+    const b = UpdateGraveBody.parse(req.body);
     return db.tx(async q => {
       const g = await loadGrave(c, (req.params as any).id, q);
       c.require('person.edit', g.branch_id);
@@ -128,10 +113,7 @@ export async function registerGraves(app: FastifyInstance, kit: Kit) {
 
   app.post('/clans/:clanId/graves/:id/events', async (req, reply) => {
     const c = await kit.clanRequest(req);
-    const b = z.object({
-      kind: z.enum(['BURIAL', 'REBURIAL', 'RELOCATION', 'RESTORATION', 'OTHER']), eventDate: historicalDate.nullish(),
-      note: z.string().max(5000).default(''), relocatedTo: uuid.nullish(),
-    }).parse(req.body);
+    const b = GraveEventBody.parse(req.body);
     const date = b.eventDate ? parseDate(b.eventDate) : null;
     await db.tx(async q => {
       const g = await loadGrave(c, (req.params as any).id, q);

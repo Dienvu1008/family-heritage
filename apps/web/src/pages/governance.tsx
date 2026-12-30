@@ -6,6 +6,7 @@ import { href } from '../router';
 import { Badge, Confirm, Empty, ErrorBox, useAction, useLoad, F } from '../ui';
 import { useClan, type Branch } from './clan';
 import { BranchSelect } from './persons';
+import { platform } from '../platform';
 
 // ---- Review queue ------------------------------------------------------------------------------
 export function Review() {
@@ -64,13 +65,9 @@ function Invitations() {
   const [f, setF] = useState({ role: 'VIEWER', branchId: null as string | null, email: '', message: '' });
   const [created, setCreated] = useState<{ url: string; qr: string } | null>(null);
   const a = useAction();
-  const hasContacts = typeof navigator !== 'undefined' && 'contacts' in navigator;
-  const pickContact = async () => {
-    // Contact Picker API: the user picks one contact; only that email is read, nothing is uploaded.
-    const res = await (navigator as any).contacts.select(['email', 'name'], { multiple: false });
-    const email = res?.[0]?.email?.[0];
-    if (email) setF(x => ({ ...x, email }));
-  };
+  // Device contacts only help fill the form: the user picks one contact, nothing is uploaded.
+  const hasContacts = !!platform.contacts;
+  const pickContact = async () => { const c = await platform.contacts?.pickEmail(); if (c) setF(x => ({ ...x, email: c.email })); };
   return (
     <div className="card">
       <h2>Mời người thân</h2>
@@ -98,7 +95,7 @@ function Invitations() {
           <p>Lời mời đã tạo. Liên kết chỉ hiện <strong>một lần</strong>, chỉ dùng được một lần và hết hạn sau 14 ngày. Người nhận vẫn phải đăng nhập.</p>
           <div className="row"><img className="qr" src={created.qr} alt="Mã QR lời mời" width={200} height={200} />
             <div><input readOnly value={created.url} onFocus={e => e.target.select()} aria-label="Liên kết mời" />
-              <button type="button" className="secondary" onClick={() => navigator.clipboard?.writeText(created.url)}>Sao chép liên kết</button></div></div>
+              <button type="button" className="secondary" onClick={() => platform.clipboard?.writeText(created.url)}>Sao chép liên kết</button></div></div>
         </div>
       )}
       <h3>Lời mời đã gửi</h3>

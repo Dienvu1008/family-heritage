@@ -8,7 +8,10 @@ const apiPaths = ['/auth', '/me', '/clans', '/invitations', '/healthz'];
 
 export default defineConfig({
   plugins: [react()],
-  resolve: { alias: { '@fh/core': fileURLToPath(new URL('../../packages/core/src/index.ts', import.meta.url)) } },
+  resolve: {
+    alias: Object.fromEntries(['core', 'contracts', 'client'].map(p =>
+      [`@fh/${p}`, fileURLToPath(new URL(`../../packages/${p}/src/index.ts`, import.meta.url))])),
+  },
   server: { port: 5173, proxy: Object.fromEntries(apiPaths.map(p => [p, { target: API, changeOrigin: false }])) },
   build: { outDir: 'dist', sourcemap: false, chunkSizeWarningLimit: 800 },
 });

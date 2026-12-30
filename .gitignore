@@ -30,3 +30,11 @@ bench.log
 fix-ci.cjs
 fix-tests.cjs
 fix.log
+schemas-dump.txt
+fix-contracts.cjs
+fix-imports.cjs
+fix-i18n.cjs
+seg.txt
+fix-pages.cjs
+probe.log
+probe.err

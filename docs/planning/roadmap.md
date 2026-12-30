@@ -37,4 +37,5 @@
 | P3 | Phone/SMS invitations, OIDC (Google/Zalo) login | Reach elderly members |
 | P3 | Media soft-delete purge job and retention policy configuration | Storage hygiene |
 | P3 | Per-clan effective-grant cache | Only if clans reach thousands of grants |
-| P3 | i18n (English UI) | International users |
+| P3 | i18n (English UI): add `packages/client/src/i18n/en.ts` with the same exports | International users |
+| P3 | Mobile app (`apps/mobile`, Expo) and desktop app (`apps/desktop`, Tauri) per docs/architecture/multi-platform.md | Store distribution; only a Platform adapter and screens are needed |

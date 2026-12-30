@@ -8,6 +8,12 @@
 - Web: Vietnamese PWA covering all of the above, accessible forms, status badges, tree view, map.
 - Operations: Dockerfile, CI (typecheck, tests on PGlite and PostgreSQL 17, E2E, audit), CodeQL, Dependabot, release workflow, backup/restore drill, benchmark.
 
+### Multi-platform preparation
+- New shared packages `@fh/contracts` (request schemas used by the server, response types, error codes, API version) and `@fh/client` (typed API client with cookie and bearer auth, platform capability interfaces, Vietnamese text, tree layout, permission hints). Shared packages compile without DOM/Node typings.
+- `GET /meta` for client compatibility checks.
+- Web app uses the shared client; device APIs isolated in `apps/web/src/platform.ts`.
+- Email input is trimmed before validation (spaces added by mobile keyboards).
+
 ### Security review fixes
 - Email verification; grants by email and email-restricted invitations require a verified address.
 - Delegated grants cannot outlive their issuer; optional cascade when revoking an administrator.

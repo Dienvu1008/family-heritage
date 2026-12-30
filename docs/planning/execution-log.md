@@ -22,5 +22,11 @@ Persistent log so work can resume after an interruption. Newest last.
 15. **CI speed**: E2E uses the runner's preinstalled Chrome (browser install had taken 16 min).
 16. **Release pipeline validated** with pre-release tags: rc.1 failed (GHCR needs lower-case names), rc.2 failed (host tsbuildinfo in Docker context made `tsc -b` skip the core package), rc.3 succeeded, rc.4 adds a container smoke test (start, migrate, /healthz, web client, 401 on /me) before pushing. Pre-release v0.1.0-rc.4 has the tarball, SHA256SUMS and image `ghcr.io/dienvu1008/family-heritage:v0.1.0-rc.4`.
 
+## Session 2: multi-platform readiness
+17. Extracted all request schemas into `@fh/contracts` (server parses with them; behaviour unchanged, 122 existing tests passed before new tests were added), plus response types, error code list (test checks the server never emits an undeclared code) and `GET /meta`.
+18. Built `@fh/client`: typed API client with injected fetch, cookie and bearer modes, Platform interfaces, shared Vietnamese text, permission hints, invitation continuation, tree layout. Integration test drives the real API in bearer mode like a native app.
+19. Web app now uses the shared client; device APIs moved to `apps/web/src/platform.ts` (test enforced). Fixed: email with surrounding spaces was rejected.
+20. Docs: docs/architecture/multi-platform.md (assessment of PWA, Expo, Tauri, Electron), ADR 0008.
+
 ## Next steps if resumed
 See the prioritised backlog in roadmap.md. Owner decisions pending: licence, hosting/SMTP, tile provider.

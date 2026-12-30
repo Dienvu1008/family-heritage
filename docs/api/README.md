@@ -99,5 +99,9 @@ Location in responses: `{latitude, longitude, accuracyM, precision: EXACT|APPROX
 ## Export
 `GET /clans/:clanId/export.ged` — GEDCOM 5.5.1 (UTF-8) of shared records visible to the caller.
 
-## Health
+## Health and compatibility
 `GET /healthz` — checks database connectivity.
+`GET /meta` — `{ apiVersion, minClientApiVersion }` (public). Clients check compatibility at start.
+
+## Contract source of truth
+Request schemas, response types and error codes are defined in `packages/contracts` and used by the server to parse every request. TypeScript clients should use `@fh/client` (typed methods, both cookie and bearer auth). A test fails if the server emits an error code that is not declared in the contract.

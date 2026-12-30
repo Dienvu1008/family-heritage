@@ -24,6 +24,7 @@ PostgreSQL 17 (production) / PGlite (embedded WASM PostgreSQL for dev & tests)
 - **Online-first with shell-only offline** (ADR 0005, offline.md).
 - **Cookie sessions** (ADR 0006).
 - **OpenStreetMap + Leaflet** (ADR 0007), provider configurable.
+- **Shared TypeScript packages for future mobile/desktop clients** (ADR 0008, multi-platform.md).
 
 ## Request flow (example: approve a claim)
 1. `authenticate` resolves the session (cookie or bearer); writes via cookie must carry `X-FH-CSRF`.
@@ -32,7 +33,8 @@ PostgreSQL 17 (production) / PGlite (embedded WASM PostgreSQL for dev & tests)
 4. In one transaction: previous OFFICIAL → SUPERSEDED (linked), claim → OFFICIAL, review row with reason, person display cache update, audit row. DB triggers and the partial unique index guard the result.
 
 ## Module boundaries
-- `packages/core` has no I/O and is shared by API and web (the web uses it for date validation and labels).
+- `packages/core` has no I/O and is shared by API and all clients.
+- `packages/contracts` holds the API contract (request schemas parsed by the server, response types, error codes, API version); `packages/client` holds the framework-free client SDK and platform capability interfaces. See [multi-platform.md](multi-platform.md) and ADR 0008. All three compile without DOM or Node typings.
 - Route modules depend on `kit` only, not on each other (except shared date parsing from claims.ts).
 - Every SQL statement is parameterised; identifiers are constants.
 
