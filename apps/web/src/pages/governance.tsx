@@ -116,6 +116,7 @@ function Grants() {
   const list = useLoad(() => get<any[]>(`/clans/${clanId}/grants`), []);
   const [f, setF] = useState({ subjectEmail: '', role: 'VIEWER', branchId: null as string | null, reason: '' });
   const [revoke, setRevoke] = useState<any>(null);
+  const [cascade, setCascade] = useState(false);
   const a = useAction();
   return (
     <div className="card">
@@ -129,8 +130,18 @@ function Grants() {
         ))}
       </tbody></table>
       <Confirm open={!!revoke} danger title="Thu hồi quyền?" confirmLabel="Thu hồi" onCancel={() => setRevoke(null)}
-        onConfirm={async () => { const g = revoke; setRevoke(null); if (await a.run(() => post(`/clans/${clanId}/grants/${g.id}/revoke`, { reason: 'Thu hồi từ trang quản lý' }))) list.reload(); }}>
+        onConfirm={async () => {
+          const g = revoke; setRevoke(null);
+          if (await a.run(() => post(`/clans/${clanId}/grants/${g.id}/revoke`, { reason: 'Thu hồi từ trang quản lý', cascadeAdmins: cascade }))) list.reload();
+          setCascade(false);
+        }}>
         <p>{revoke?.subjectName} sẽ mất quyền {ROLE_LABEL[revoke?.role]} tại {branchName(revoke?.branchId ?? null)}. Các quyền người này đã giao cho người khác cũng mất hiệu lực.</p>
+        {revoke?.role === 'CLAN_ADMIN' && (
+          <label style={{ display: 'flex', alignItems: 'center', fontWeight: 400 }}>
+            <input type="checkbox" checked={cascade} onChange={e => setCascade(e.target.checked)} />
+            Thu hồi luôn quyền quản trị của những người do người này bổ nhiệm (khi bị lạm dụng)
+          </label>
+        )}
       </Confirm>
       <h3>Giao quyền cho thành viên đã có tài khoản</h3>
       <form onSubmit={async e => { e.preventDefault(); if (await a.run(() => post(`/clans/${clanId}/grants`, f))) list.reload(); }}>

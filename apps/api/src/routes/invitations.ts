@@ -117,6 +117,8 @@ export async function registerInvitations(app: FastifyInstance, kit: Kit) {
       }
       if (s !== 'PENDING') throw new HttpError(410, `invitation_${s.toLowerCase()}`);
       if (inv.email && inv.email !== acct.email) throw new HttpError(403, 'email_mismatch', 'This invitation is for a different email address');
+      // An email restriction means "the owner of this mailbox": the address must be verified.
+      if (inv.email && !acct.emailVerified) throw new HttpError(403, 'email_not_verified', 'Verify your email address first');
       // Re-check the inviter's authority now (they may have been revoked since inviting).
       await q.query('SELECT pg_advisory_xact_lock(hashtext($1))', [inv.clan_id]);
       const ctx = await kit.loadCtx(q, inv.clan_id);
@@ -129,10 +131,11 @@ export async function registerInvitations(app: FastifyInstance, kit: Kit) {
         && [...wanted].every(a => ROLE_PERMISSIONS[g.role].has(a)));
       let grantId = existing?.id;
       if (!grantId) {
+        const parent = ctx.grants.find(g => g.id === d.grantId)!;
         const r = await q.query<any>(
-          `INSERT INTO grants (clan_id, subject_id, role, branch_id, granted_by, granted_by_grant_id, created_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-          [inv.clan_id, acct.id, inv.role, inv.branch_id, inv.created_by, d.grantId, kit.now()]);
+          `INSERT INTO grants (clan_id, subject_id, role, branch_id, granted_by, granted_by_grant_id, created_at, expires_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+          [inv.clan_id, acct.id, inv.role, inv.branch_id, inv.created_by, d.grantId, kit.now(), parent.expiresAt]);
         grantId = r.rows[0].id;
         await kit.audit(q, inv.clan_id, acct.id, 'grant.create', 'grant', grantId!, null,
           { subject: acct.id, role: inv.role, branchId: inv.branch_id, viaInvitation: inv.id, viaGrant: d.grantId });

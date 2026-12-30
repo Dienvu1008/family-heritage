@@ -16,7 +16,7 @@ describe('outbox delivery worker', () => {
     const transport = { sendMail: async (m: any) => { const info: any = await json.sendMail(m); sent.push(JSON.parse(info.message)); return info; } };
     const r = await deliverOutbox(h.db, transport, 'Gia Phả <no-reply@example.test>');
     expect(r.sent).toBeGreaterThanOrEqual(1);
-    const mine = sent.find(m => m.to[0].address === u.email);
+    const mine = sent.find(m => m.to[0].address === u.email && m.subject.startsWith('Đặt lại'));
     expect(mine.subject).toContain('Đặt lại mật khẩu');
     expect(mine.text).toContain('#/reset/');
     expect((await deliverOutbox(h.db, transport, 'x@example.test')).sent).toBe(0); // nothing left to send

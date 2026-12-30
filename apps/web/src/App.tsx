@@ -1,12 +1,12 @@
 import { createContext, useContext, useEffect, useState, type ReactElement } from 'react';
 import { get, post } from './api';
 import { useRoute, href, go } from './router';
-import { Login, Register, Forgot, Reset } from './pages/auth';
+import { Login, Register, Forgot, Reset, VerifyEmail, VerifyBanner } from './pages/auth';
 import { ClanList } from './pages/clans';
 import { ClanShell } from './pages/clan';
 import { Invite } from './pages/invite';
 
-export interface Me { id: string; email: string; displayName: string }
+export interface Me { id: string; email: string; displayName: string; emailVerified: boolean }
 const MeCtx = createContext<{ me: Me | null; refresh: () => Promise<void> }>({ me: null, refresh: async () => undefined });
 export const useMe = () => useContext(MeCtx);
 
@@ -23,6 +23,7 @@ export function App() {
   let page: ReactElement;
   if (first === 'invite' && second) page = <Invite token={second} />;
   else if (first === 'reset' && second) page = <Reset token={second} />;
+  else if (first === 'verify' && second) page = <VerifyEmail token={second} onDone={refresh} />;
   else if (!me) page = first === 'register' ? <Register /> : first === 'forgot' ? <Forgot /> : <Login />;
   else if (first === 'clans' && second) page = <ClanShell clanId={second} rest={route.slice(2)} />;
   else page = <ClanList />;
@@ -35,6 +36,7 @@ export function App() {
         {me && <span>{me.displayName}</span>}
         {me && <button onClick={async () => { await post('/auth/logout'); setMe(null); go('/'); }}>Đăng xuất</button>}
       </header>
+      {me && !me.emailVerified && first !== 'verify' && <VerifyBanner />}
       {page}
     </MeCtx.Provider>
   );

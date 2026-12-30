@@ -12,8 +12,10 @@ Permission column: action required (docs/governance/authorization.md) in the sco
 | POST | /auth/logout · /auth/logout-all | revoke current / all sessions |
 | POST | /auth/change-password | `{currentPassword, newPassword}`; revokes other sessions |
 | POST | /auth/password-reset/request | `{email}` → always 202 |
-| POST | /auth/password-reset/confirm | `{token, newPassword}`; revokes all sessions |
-| GET | /me | current account |
+| POST | /auth/password-reset/confirm | `{token, newPassword}`; revokes all sessions; marks email verified |
+| POST | /auth/verify-email | `{token}` from the verification mail (sent at registration, 7 days) |
+| POST | /auth/verify-email/resend | authenticated; at most 3 per hour |
+| GET | /me | current account incl. `emailVerified` |
 
 ## Clans, branches, governance
 | Method | Path | Permission |
@@ -23,9 +25,9 @@ Permission column: action required (docs/governance/authorization.md) in the sco
 | GET | /clans/:clanId/me | member; roles + permission summary (UI hint) |
 | GET/POST | /clans/:clanId/branches | member / branch.manage on parent (clan for root) |
 | GET | /clans/:clanId/grants | own grants, plus grants in scopes where caller has audit.read |
-| POST | /clans/:clanId/grants | delegation rules (subset, scope, delegable) |
-| POST | /clans/:clanId/grants/:id/revoke | grant.revoke over scope or self-resignation; keeps ≥1 admin |
-| GET | /clans/:clanId/audit | audit.read at clan scope; latest 200 |
+| POST | /clans/:clanId/grants | `{subjectEmail (verified account), role, branchId, expiresAt?, reason?}`; delegation rules; expiry capped at the grantor's |
+| POST | /clans/:clanId/grants/:id/revoke | `{reason?, cascadeAdmins?}`; grant.revoke over scope or self-resignation; keeps ≥1 admin |
+| GET | /clans/:clanId/audit?limit=&before= | audit.read at clan scope; newest first, cursor pagination by id |
 
 ## Persons and relationships
 | Method | Path | Permission |

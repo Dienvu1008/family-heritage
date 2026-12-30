@@ -75,6 +75,33 @@ export function Forgot() {
   );
 }
 
+export function VerifyEmail({ token, onDone }: { token: string; onDone: () => Promise<void> }) {
+  const a = useAction();
+  const [done, setDone] = useState(false);
+  return (
+    <main><div className="card" style={{ maxWidth: 480, margin: '2rem auto' }}>
+      <h1>Xác nhận email</h1>
+      {done ? <div className="ok">Đã xác nhận email. <a href={href('/')}>Tiếp tục</a></div> : (
+        <button disabled={a.busy} onClick={async () => { if (await a.run(() => post('/auth/verify-email', { token }))) { setDone(true); await onDone(); } }}>
+          Xác nhận địa chỉ email của tôi</button>
+      )}
+      <ErrorBox error={a.error} />
+    </div></main>
+  );
+}
+
+export function VerifyBanner() {
+  const a = useAction();
+  const [sent, setSent] = useState(false);
+  return (
+    <div className="ok" style={{ margin: '.5rem 1rem' }} role="status">
+      Email của bạn chưa được xác nhận. Hãy mở thư xác nhận chúng tôi đã gửi.{' '}
+      {sent ? 'Đã gửi lại.' : <button className="secondary" disabled={a.busy} onClick={async () => { if (await a.run(() => post('/auth/verify-email/resend'))) setSent(true); }}>Gửi lại thư</button>}
+      <ErrorBox error={a.error} />
+    </div>
+  );
+}
+
 export function Reset({ token }: { token: string }) {
   const [pw, setPw] = useState(''); const [done, setDone] = useState(false);
   const a = useAction();

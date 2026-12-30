@@ -27,7 +27,10 @@ A grant G is effective at time t iff:
 3. if G has no parent: G is a clan-scope CLAN_ADMIN (founder bootstrap);
 4. otherwise the parent P is in the same clan, holds `grant.create`, may delegate G's role, its scope contains G's scope, and P is effective
    - at t, for delegated roles: revoking or expiring P cascades to G;
-   - at G's creation time, for CLAN_ADMIN: administrators are peers, so a founder can hand over and leave.
+   - at G's creation time, for CLAN_ADMIN: administrators are peers, so a founder can hand over and leave;
+5. G does not outlive P: if P has an expiry, G has one no later than P's (the API caps it on creation). Without this, a temporary admin could mint permanent admins because peer admin grants do not cascade. Revoking an admin with `cascadeAdmins: true` also revokes the admin grants they issued, recursively.
+
+Grants by email go only to accounts with a verified email address.
 
 Cycles in the chain, unknown parents, and chains deeper than 50 fail closed.
 

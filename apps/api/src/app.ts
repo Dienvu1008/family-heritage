@@ -39,14 +39,22 @@ export interface AppOptions {
   trustProxy?: boolean;
 }
 
-/** Development mailer: writes to the outbox table only (a worker would deliver). */
+/** Transactional outbox: mail is queued in the caller's transaction and delivered by the mail job. */
 export const outboxMailer = (db: Db): Mailer => ({
-  send: async (to, subject, body) => {
-    await db.query("INSERT INTO outbox (channel, recipient, subject, body) VALUES ('EMAIL',$1,$2,$3)", [to, subject, body]);
+  send: async (to, subject, body, q) => {
+    // Header injection guard: subjects come from user-controlled names.
+    const safeSubject = subject.replace(/[\r\n]+/g, ' ').slice(0, 250);
+    await (q ?? db).query("INSERT INTO outbox (channel, recipient, subject, body) VALUES ('EMAIL',$1,$2,$3)", [to, safeSubject, body]);
   },
 });
 
 const SESSION_DAYS = 30;
+
+/** A delegated grant never outlives the grant that authorised it (a temporary admin cannot mint permanent ones). */
+export function capExpiry(requested: Date | null, parent: Grant): Date | null {
+  if (!parent.expiresAt) return requested;
+  return requested && requested < parent.expiresAt ? requested : parent.expiresAt;
+}
 
 const email = z.email().transform(s => s.trim().toLowerCase());
 const password = z.string().min(10).max(200);
@@ -56,7 +64,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const { db } = opts;
   const now = opts.now ?? (() => new Date());
   // Default request logging records method/url/status only: no bodies, no Authorization header.
-  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 1_000_000, trustProxy: opts.trustProxy ?? false });
+  // trustProxy = 1 hop: only the address added by our own reverse proxy is trusted (X-Forwarded-For
+  // entries supplied by clients cannot spoof the rate-limit key).
+  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 1_000_000, trustProxy: opts.trustProxy ? (_addr: string, hop: number) => hop === 0 : false });
   await app.register(helmet, {
     contentSecurityPolicy: {
       directives: {
@@ -84,6 +94,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message });
     if (err instanceof ZodError) return reply.status(400).send({ error: 'validation_failed', issues: err.issues.map(i => ({ path: i.path, message: i.message })) });
     if ((err as any).statusCode === 429) return reply.status(429).send({ error: 'rate_limited' });
+    // Unique-constraint races (e.g. two concurrent approvals) are conflicts, not server errors.
+    if ((err as any).code === '23505') return reply.status(409).send({ error: 'conflict' });
     if ((err as any).statusCode && (err as any).statusCode < 500) return reply.status((err as any).statusCode).send({ error: 'bad_request' });
     app.log.error(err);
     return reply.status(500).send({ error: 'internal_error' }); // never leak internals
@@ -109,11 +121,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     if (!t) throw new HttpError(401, 'unauthenticated');
     if (t.viaCookie && !['GET', 'HEAD'].includes(req.method) && req.headers['x-fh-csrf'] !== '1') throw new HttpError(403, 'csrf_check_failed');
     const r = await db.query<any>(
-      `SELECT a.id, a.email, a.display_name FROM sessions s JOIN accounts a ON a.id = s.account_id
+      `SELECT a.id, a.email, a.display_name, a.email_verified_at FROM sessions s JOIN accounts a ON a.id = s.account_id
        WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2`, [hashToken(t.token), now()]);
     const a = r.rows[0];
     if (!a) throw new HttpError(401, 'unauthenticated');
-    return { id: a.id as string, email: a.email as string, displayName: a.display_name as string };
+    return { id: a.id as string, email: a.email as string, displayName: a.display_name as string, emailVerified: a.email_verified_at != null };
   }
 
   async function newSession(q: Queryable, accountId: string) {
@@ -131,6 +143,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const r = await db.tx(async q => {
         const ins = await q.query<any>('INSERT INTO accounts (email, password_hash, display_name) VALUES ($1,$2,$3) RETURNING id',
           [b.email, await hashPassword(b.password), b.displayName]);
+        await sendVerification(q, ins.rows[0].id, b.email);
         return { id: ins.rows[0].id as string, ...(await newSession(q, ins.rows[0].id)) };
       });
       setCookie(reply, r.token, SESSION_DAYS * 86400);
@@ -184,7 +197,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   app.post('/auth/password-reset/request', authLimit, async (req, reply) => {
     const b = z.object({ email }).parse(req.body);
     const r = await db.query<any>('SELECT id FROM accounts WHERE email=$1', [b.email]);
-    if (r.rows[0]) {
+    // Per-account throttle (inbox flooding): at most 3 reset mails per hour.
+    const recent = r.rows[0]
+      ? (await db.query<any>("SELECT count(*)::int AS n FROM password_resets WHERE account_id=$1 AND created_at > $2", [r.rows[0].id, new Date(now().getTime() - 3600_000)])).rows[0].n
+      : 0;
+    if (r.rows[0] && recent < 3) {
       const token = newToken();
       await db.query('INSERT INTO password_resets (account_id, token_hash, expires_at) VALUES ($1,$2,$3)',
         [r.rows[0].id, hashToken(token), new Date(now().getTime() + 3600_000)]);
@@ -201,9 +218,43 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const pr = r.rows[0];
       if (!pr || pr.used_at || new Date(pr.expires_at) <= now()) throw new HttpError(410, 'reset_token_invalid');
       await q.query('UPDATE password_resets SET used_at=$2 WHERE id=$1', [pr.id, now()]);
-      await q.query('UPDATE accounts SET password_hash=$2 WHERE id=$1', [pr.account_id, await hashPassword(b.newPassword)]);
+      // Receiving the reset mail proves control of the address.
+      await q.query('UPDATE accounts SET password_hash=$2, email_verified_at=coalesce(email_verified_at, $3) WHERE id=$1',
+        [pr.account_id, await hashPassword(b.newPassword), now()]);
       await q.query('UPDATE sessions SET revoked_at=$2 WHERE account_id=$1 AND revoked_at IS NULL', [pr.account_id, now()]);
     });
+    return reply.status(204).send();
+  });
+
+  // Email verification: required before an account can receive grants by email or accept an
+  // email-restricted invitation (otherwise anyone could pre-register someone else's address).
+  async function sendVerification(q: Queryable, accountId: string, address: string) {
+    const token = newToken();
+    await q.query('INSERT INTO email_verifications (account_id, email, token_hash, expires_at) VALUES ($1,$2,$3,$4)',
+      [accountId, address, hashToken(token), new Date(now().getTime() + 7 * 86400_000)]);
+    await kit.mailer.send(address, 'Xác nhận email Family Heritage',
+      `Mở liên kết sau để xác nhận địa chỉ email của bạn (hiệu lực 7 ngày):\n${kit.publicUrl}/#/verify/${token}`, q);
+  }
+
+  app.post('/auth/verify-email', authLimit, async (req, reply) => {
+    const b = z.object({ token: z.string().min(20).max(200) }).parse(req.body);
+    await db.tx(async q => {
+      const r = await q.query<any>('SELECT v.*, a.email AS current_email FROM email_verifications v JOIN accounts a ON a.id=v.account_id WHERE v.token_hash=$1 FOR UPDATE OF v', [hashToken(b.token)]);
+      const v = r.rows[0];
+      if (!v || v.used_at || new Date(v.expires_at) <= now() || v.email !== v.current_email) throw new HttpError(410, 'verification_token_invalid');
+      await q.query('UPDATE email_verifications SET used_at=$2 WHERE id=$1', [v.id, now()]);
+      await q.query('UPDATE accounts SET email_verified_at=coalesce(email_verified_at, $2) WHERE id=$1', [v.account_id, now()]);
+    });
+    return reply.status(204).send();
+  });
+
+  app.post('/auth/verify-email/resend', authLimit, async (req, reply) => {
+    const acct = await authenticate(req);
+    if (acct.emailVerified) return reply.status(204).send();
+    const n = (await db.query<any>('SELECT count(*)::int AS n FROM email_verifications WHERE account_id=$1 AND created_at > $2',
+      [acct.id, new Date(now().getTime() - 3600_000)])).rows[0].n;
+    if (n >= 3) throw new HttpError(429, 'rate_limited');
+    await db.tx(q => sendVerification(q, acct.id, acct.email));
     return reply.status(204).send();
   });
 
@@ -405,10 +456,19 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const a = await visiblePerson(c, b.personA, q);
       const d = await visiblePerson(c, b.personB, q);
       for (const p of [a, d]) if (!SHARED_STATES.includes(p.state)) throw new HttpError(422, 'private_person_in_relationship');
-      // Need edit authority over at least one endpoint; the other must merely be visible to the caller.
-      if (!c.can('relationship.edit', a.branch_id) && !c.can('relationship.edit', d.branch_id)) {
-        throw new HttpError(403, 'forbidden', 'Missing permission relationship.edit');
+      // Parentage belongs to the child's record: PARENT_CHILD needs edit rights on the child's branch.
+      // A marriage may join branches: SPOUSE needs edit rights on either side; the other must be visible.
+      const canEdit = b.type === 'PARENT_CHILD'
+        ? c.can('relationship.edit', d.branch_id)
+        : c.can('relationship.edit', a.branch_id) || c.can('relationship.edit', d.branch_id);
+      if (!canEdit) throw new HttpError(403, 'forbidden', 'Missing permission relationship.edit');
+      // Recording an edge as OFFICIAL is a review decision.
+      if (b.certainty === 'OFFICIAL' && !c.can('claim.review', a.branch_id) && !c.can('claim.review', d.branch_id)) {
+        throw new HttpError(403, 'forbidden', 'Missing permission claim.review');
       }
+      // Callers who cannot read the whole clan get one generic conflict code, so rejections cannot be
+      // used to probe relationships between persons they cannot see.
+      const conflict = (code: string, msg?: string) => (c.readAll ? new HttpError(422, code, msg) : new HttpError(422, 'relationship_conflict'));
       let [pa, pb] = [b.personA, b.personB];
       if (b.type === 'SPOUSE' && pa > pb) [pa, pb] = [pb, pa];
       if (b.type === 'PARENT_CHILD') {
@@ -421,10 +481,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
              UNION SELECT r.person_a FROM up JOIN relationships r
                ON r.clan_id = $1 AND r.type = 'PARENT_CHILD' AND r.person_b = up.id)
            SELECT 1 FROM up WHERE id = $3::uuid LIMIT 1`, [c.clanId, pa, pb]);
-        if (cyc.rows.length) throw new HttpError(422, 'relationship_cycle', 'A person cannot be their own ancestor');
+        if (cyc.rows.length) throw conflict('relationship_cycle', 'A person cannot be their own ancestor');
         if (b.subtype === 'BIOLOGICAL') {
           const n = await q.query<any>("SELECT count(*)::int AS n FROM relationships WHERE clan_id=$1 AND type='PARENT_CHILD' AND subtype='BIOLOGICAL' AND person_b=$2", [c.clanId, pb]);
-          if (n.rows[0].n >= 2) throw new HttpError(422, 'too_many_biological_parents');
+          if (n.rows[0].n >= 2) throw conflict('too_many_biological_parents');
         }
       }
       try {
@@ -435,7 +495,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         await audit(q, c.clanId, c.acct.id, 'relationship.create', 'relationship', r.rows[0].id, null, { ...b, personA: pa, personB: pb });
         return { id: r.rows[0].id, type: b.type, personA: pa, personB: pb, subtype: b.subtype, certainty: b.certainty };
       } catch (e: any) {
-        if (e?.code === '23505') throw new HttpError(409, 'duplicate_relationship');
+        if (e?.code === '23505') throw c.readAll ? new HttpError(409, 'duplicate_relationship') : new HttpError(422, 'relationship_conflict');
         throw e;
       }
     });
@@ -466,8 +526,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       const rel = r.rows[0];
       if (!rel) throw new HttpError(404, 'not_found');
       const a = await visiblePerson(c, rel.person_a, q), d = await visiblePerson(c, rel.person_b, q);
-      // Marking a relationship OFFICIAL is a review decision; other changes need edit rights.
-      const action = b.certainty === 'OFFICIAL' ? 'claim.review' : 'relationship.edit';
+      // Making a relationship OFFICIAL, or changing one that is OFFICIAL, is a review decision.
+      const action = b.certainty === 'OFFICIAL' || rel.certainty === 'OFFICIAL' ? 'claim.review' : 'relationship.edit';
       if (!c.can(action, a.branch_id) && !c.can(action, d.branch_id)) throw new HttpError(403, 'forbidden', `Missing permission ${action}`);
       await q.query('UPDATE relationships SET certainty=$2 WHERE id=$1', [rel.id, b.certainty]);
       await audit(q, c.clanId, c.acct.id, 'relationship.certainty', 'relationship', rel.id, { certainty: rel.certainty }, { certainty: b.certainty }, b.reason);
@@ -524,18 +584,27 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     }).parse(req.body);
     c.checkBranch(b.branchId);
     if (b.expiresAt && b.expiresAt <= now()) throw new HttpError(422, 'expiry_in_past');
-    const d = authorizeDelegation(c.ctx.grants, c.ctx.tree, c.acct.id, b.role, c.scope(b.branchId), now());
-    if (!d.allowed) throw new HttpError(403, 'forbidden', `Delegation denied: ${d.reason}`);
-    const subject = await db.query<any>('SELECT id FROM accounts WHERE email = $1', [b.subjectEmail]);
-    if (!subject.rows[0]) throw new HttpError(404, 'account_not_found'); // invitations replace this path for new users
+    // Cheap pre-check so callers without any delegation right learn nothing about accounts.
+    if (!authorizeDelegation(c.ctx.grants, c.ctx.tree, c.acct.id, b.role, c.scope(b.branchId), now()).allowed) {
+      throw new HttpError(403, 'forbidden', 'Delegation denied');
+    }
     const out = await db.tx(async q => {
+      // Re-check under the clan lock with fresh state (no TOCTOU with concurrent revocations).
+      await q.query('SELECT pg_advisory_xact_lock(hashtext($1))', [c.clanId]);
+      const fresh = await loadCtx(q, c.clanId);
+      const d = authorizeDelegation(fresh.grants, fresh.tree, c.acct.id, b.role, c.scope(b.branchId), now());
+      if (!d.allowed) throw new HttpError(403, 'forbidden', `Delegation denied: ${d.reason}`);
+      // Only verified addresses can receive grants by email (prevents pre-registering someone's address).
+      const subject = await q.query<any>('SELECT id FROM accounts WHERE email = $1 AND email_verified_at IS NOT NULL', [b.subjectEmail]);
+      if (!subject.rows[0]) throw new HttpError(404, 'verified_account_not_found', 'No account with this verified email. Send an invitation instead.');
+      const expiresAt = capExpiry(b.expiresAt ?? null, fresh.grants.find(g => g.id === d.grantId)!);
       const r = await q.query<any>(
         `INSERT INTO grants (clan_id, subject_id, role, branch_id, granted_by, granted_by_grant_id, expires_at, created_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-        [c.clanId, subject.rows[0].id, b.role, b.branchId, c.acct.id, d.grantId, b.expiresAt ?? null, now()]);
+        [c.clanId, subject.rows[0].id, b.role, b.branchId, c.acct.id, d.grantId, expiresAt, now()]);
       await audit(q, c.clanId, c.acct.id, 'grant.create', 'grant', r.rows[0].id, null,
-        { subject: subject.rows[0].id, role: b.role, branchId: b.branchId, expiresAt: b.expiresAt ?? null, viaGrant: d.grantId }, b.reason);
-      return { id: r.rows[0].id, role: b.role, branchId: b.branchId };
+        { subject: subject.rows[0].id, role: b.role, branchId: b.branchId, expiresAt, viaGrant: d.grantId }, b.reason);
+      return { id: r.rows[0].id, role: b.role, branchId: b.branchId, expiresAt };
     });
     return reply.status(201).send(out);
   });
@@ -557,22 +626,39 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   app.post('/clans/:clanId/grants/:grantId/revoke', async (req, reply) => {
     const c = await clanRequest(req);
     const grantId = uuid.safeParse((req.params as any).grantId);
-    const reason = z.object({ reason: z.string().max(500).optional() }).parse(req.body ?? {}).reason;
-    const target = grantId.success ? c.ctx.grants.find(g => g.id === grantId.data) : undefined;
-    if (!target) throw new HttpError(404, 'not_found');
-    if (target.revokedAt) return reply.status(204).send(); // idempotent
-    const d = authorizeRevocation(c.ctx.grants, c.ctx.tree, c.acct.id, target, now());
-    if (!d.allowed) throw new HttpError(403, 'forbidden', `Revocation denied: ${d.reason}`);
+    const b = z.object({
+      reason: z.string().max(500).optional(),
+      /** Also revoke administrator grants this admin issued (and theirs, recursively), e.g. after misuse. */
+      cascadeAdmins: z.boolean().default(false),
+    }).parse(req.body ?? {});
+    if (!grantId.success || !c.ctx.grants.some(g => g.id === grantId.data)) throw new HttpError(404, 'not_found');
     await db.tx(async q => {
       await q.query('SELECT pg_advisory_xact_lock(hashtext($1))', [c.clanId]);
       const fresh = await loadCtx(q, c.clanId);
+      const target = fresh.grants.find(g => g.id === grantId.data)!;
+      if (target.revokedAt) return; // idempotent
+      const d = authorizeRevocation(fresh.grants, fresh.tree, c.acct.id, target, now());
+      if (!d.allowed) throw new HttpError(403, 'forbidden', `Revocation denied: ${d.reason}`);
+      const ids = new Set([target.id]);
+      if (b.cascadeAdmins && target.role === 'CLAN_ADMIN') {
+        for (let grew = true; grew;) {
+          grew = false;
+          for (const g of fresh.grants) {
+            if (g.role === 'CLAN_ADMIN' && !g.revokedAt && g.grantedByGrantId && ids.has(g.grantedByGrantId) && !ids.has(g.id)) { ids.add(g.id); grew = true; }
+          }
+        }
+      }
       // Evaluate the clan *after* revocation: at least one administrator must remain effective.
-      const after = fresh.grants.map(g => (g.id === target.id ? { ...g, revokedAt: now() } : g));
+      const after = fresh.grants.map(g => (ids.has(g.id) ? { ...g, revokedAt: now() } : g));
       if (!effectiveGrants(after, fresh.tree, now()).some(g => g.role === 'CLAN_ADMIN')) {
         throw new HttpError(409, 'last_clan_admin', 'A clan must keep at least one administrator');
       }
-      await q.query('UPDATE grants SET revoked_at = $2, revoked_by = $3 WHERE id = $1 AND revoked_at IS NULL', [target.id, now(), c.acct.id]);
-      await audit(q, c.clanId, c.acct.id, 'grant.revoke', 'grant', target.id, { role: target.role, subject: target.subjectId }, { revoked: true }, reason);
+      for (const id of ids) {
+        const g = fresh.grants.find(x => x.id === id)!;
+        await q.query('UPDATE grants SET revoked_at = $2, revoked_by = $3 WHERE id = $1 AND revoked_at IS NULL', [id, now(), c.acct.id]);
+        await audit(q, c.clanId, c.acct.id, 'grant.revoke', 'grant', id, { role: g.role, subject: g.subjectId },
+          { revoked: true, cascadeFrom: id === target.id ? null : target.id }, b.reason);
+      }
     });
     return reply.status(204).send();
   });
@@ -580,9 +666,11 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   app.get('/clans/:clanId/audit', async (req) => {
     const c = await clanRequest(req);
     c.require('audit.read', null); // clan-wide only; audit rows are not branch-scoped yet
+    const qs = z.object({ before: z.coerce.number().int().positive().optional(), limit: z.coerce.number().int().min(1).max(500).default(200) }).parse(req.query);
     const r = await db.query(
-      'SELECT id, actor_id AS "actorId", action, target_type AS "targetType", target_id AS "targetId", before, after, reason, at FROM audit_log WHERE clan_id = $1 ORDER BY id DESC LIMIT 200',
-      [c.clanId]);
+      `SELECT id, actor_id AS "actorId", action, target_type AS "targetType", target_id AS "targetId", before, after, reason, at
+       FROM audit_log WHERE clan_id = $1 AND ($2::bigint IS NULL OR id < $2) ORDER BY id DESC LIMIT $3`,
+      [c.clanId, qs.before ?? null, qs.limit]);
     return r.rows;
   });
 

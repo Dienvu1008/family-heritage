@@ -5,7 +5,7 @@ import { migrate, openPglite, openPostgres, type Db } from '../src/db.js';
 export interface Harness {
   db: Db; app: FastifyInstance;
   call(token: string | null, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, body?: unknown): Promise<{ status: number; json: any }>;
-  user(name: string): Promise<{ token: string; id: string; email: string }>;
+  user(name: string, opts?: { verify?: boolean }): Promise<{ token: string; id: string; email: string }>;
   close(): Promise<void>;
 }
 
@@ -26,10 +26,18 @@ export async function harness(): Promise<Harness> {
     try { json = res.body ? JSON.parse(res.body) : null; } catch { json = res.body; }
     return { status: res.statusCode, json };
   };
-  const user: Harness['user'] = async (name) => {
-    const email = `${name}@example.test`;
+  const user: Harness['user'] = async (name, opts = {}) => {
+    // Unique per run (suites may share one PostgreSQL database) and lower-case like the API stores it.
+    const email = `${name}.${RUN}@example.test`.toLowerCase();
     const r = await call(null, 'POST', '/auth/register', { email, password: 'correct horse battery', displayName: name });
     if (r.status !== 201) throw new Error('register failed ' + JSON.stringify(r));
+    if (opts.verify !== false) {
+      // Complete the real verification flow using the queued email.
+      const m = await db.query<any>("SELECT body FROM outbox WHERE recipient=$1 AND subject LIKE 'Xác nhận email%' ORDER BY id DESC LIMIT 1", [email]);
+      const vt = m.rows[0].body.match(/#\/verify\/([A-Za-z0-9_-]+)/)[1];
+      const v = await call(null, 'POST', '/auth/verify-email', { token: vt });
+      if (v.status !== 204) throw new Error('verify failed ' + JSON.stringify(v));
+    }
     return { token: r.json.token, id: r.json.accountId, email };
   };
   return { db, app, call, user, close: async () => { await app.close(); await db.close(); } };

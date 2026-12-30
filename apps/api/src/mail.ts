@@ -22,10 +22,12 @@ export async function deliverOutbox(db: Db, transport: MailTransport, from: stri
       if (!m) return true;
       try {
         await transport.sendMail({ from, to: m.recipient, subject: m.subject, text: m.body });
-        await q.query('UPDATE outbox SET sent_at=$2, attempts=attempts+1 WHERE id=$1', [m.id, now]);
+        // Bodies can contain bearer links (invitation, reset, verification): blank them once delivered.
+        await q.query("UPDATE outbox SET sent_at=$2, attempts=attempts+1, body='' WHERE id=$1", [m.id, now]);
         sent++;
       } catch {
-        await q.query('UPDATE outbox SET attempts=attempts+1 WHERE id=$1', [m.id]);
+        // After the last attempt the body is blanked too; the link would be unusable to anyone anyway.
+        await q.query("UPDATE outbox SET attempts=attempts+1, body=CASE WHEN attempts+1 >= $2 THEN '' ELSE body END WHERE id=$1", [m.id, MAX_ATTEMPTS]);
         failed++;
       }
       return false;

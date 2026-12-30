@@ -28,7 +28,13 @@ Method: STRIDE over the data flows browser ⇄ API ⇄ PostgreSQL / object stora
 | D1 | Request floods / large payloads | JSON body limit 1 MB, upload limit 25 MB (configurable), page limits, rate limits on auth and public invitation endpoints | her oversize test |
 | D2 | Expensive graph queries | depth limits on tree views (≤30); cycle check is linear in ancestors (benchmarked) | bench |
 
+## Independent review (session 1)
+A fresh-context security review found no critical issues and 13 findings (4 medium). Fixed with regression tests in apps/api/test/review-fixes.test.ts: official relationships needed only edit rights (F1); temporary admins could mint permanent admins (F2, now GV-9/GV-10); unverified emails could capture grants and email-restricted invitations (F3, email verification added); bearer links stayed in the outbox (F4); rejection codes revealed hidden relationships (F5); sources listed clan-wide (F6); uploads parsed before authentication (F7); no per-account reset throttle (F8); cross-branch parentage (F9); review queue truncated before filtering and unpaginated audit (F10); grant TOCTOU and unique-race 500s (F11); authors adding evidence to official claims (F12); CRLF in mail subjects and spoofable proxy headers (F13).
+
 ## Residual risks (accepted or planned)
+- Registration reveals whether an email is already registered (409). Accepted: rate limited; changing it requires mailing the existing owner on every attempt. Grants now require verified emails, so the leak does not enable account capture.
+- A reviewer may approve their own proposal (one-step "record as official"). Accepted for small families; every approval is recorded with reviewer and reason. A per-clan four-eyes setting is in the backlog.
+- Peer administrators can revoke each other (the last-admin guard only prevents an empty clan). Mitigated by audit and `cascadeAdmins`; a two-admin rule for removing administrators is in the backlog.
 - Rate limiting is in-memory per process; multi-instance deployments need a shared store (Redis) or edge limiting. **Planned.**
 - No MFA yet. **Planned** (TOTP/WebAuthn) for administrators.
 - No malware scanning of uploads; files are never executed or rendered in the app origin. Add ClamAV in the storage pipeline for large deployments.

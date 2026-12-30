@@ -35,6 +35,12 @@ const MESSAGES: Record<string, string> = {
   reset_token_invalid: 'Liên kết đặt lại mật khẩu không còn hiệu lực.',
   illegal_transition: 'Không thể chuyển trạng thái này.',
   already_linked: 'Hồ sơ hoặc tài khoản đã được liên kết.',
+  verified_account_not_found: 'Không có tài khoản nào đã xác nhận email này. Hãy gửi lời mời thay vì giao quyền trực tiếp.',
+  email_not_verified: 'Bạn cần xác nhận địa chỉ email trước khi nhận lời mời này.',
+  verification_token_invalid: 'Liên kết xác nhận không còn hiệu lực. Hãy yêu cầu gửi lại.',
+  relationship_conflict: 'Không thể thêm quan hệ này (trùng hoặc mâu thuẫn với quan hệ đã có).',
+  conflict: 'Dữ liệu vừa được người khác thay đổi. Hãy tải lại trang và thử lại.',
+  csrf_check_failed: 'Phiên làm việc không hợp lệ. Hãy tải lại trang.',
   internal_error: 'Đã có lỗi hệ thống. Vui lòng thử lại.',
 };
 

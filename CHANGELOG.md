@@ -8,6 +8,13 @@
 - Web: Vietnamese PWA covering all of the above, accessible forms, status badges, tree view, map.
 - Operations: Dockerfile, CI (typecheck, tests on PGlite and PostgreSQL 17, E2E, audit), CodeQL, Dependabot, release workflow, backup/restore drill, benchmark.
 
+### Security review fixes
+- Email verification; grants by email and email-restricted invitations require a verified address.
+- Delegated grants cannot outlive their issuer; optional cascade when revoking an administrator.
+- OFFICIAL relationships require review rights; parentage needs edit rights on the child's branch; generic conflict errors for branch-scoped users.
+- Delivered mail bodies blanked; per-account reset throttle; CRLF stripped from subjects; proxy trust limited to one hop.
+- Sources filtered by visibility; uploads authenticated before body parsing; review queue filtered in SQL; audit pagination; unique-constraint races return 409; evidence on official claims needs review.
+
 ### Fixed during development (with regression tests)
 - Lunar conversion returned day 0 near some month boundaries (2054-05-07, 2062-04-09).
 - Revoking a founding administrator cascaded to co-administrators.

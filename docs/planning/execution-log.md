@@ -15,5 +15,8 @@ Persistent log so work can resume after an interruption. Newest last.
 10. **Benchmark** on a 20 000-person clan: all objectives met (capacity.md).
 11. **Docs** written to match the implementation (invariants with tests, threat/privacy model with verified legal references, API, schema, ops).
 
+12. **Outbox mail worker** (nodemailer SMTP, retries, SKIP LOCKED).
+13. **Independent security review** (fresh-context reviewer): 13 findings, no critical. All fixed with regression tests (apps/api/test/review-fixes.test.ts) or documented as accepted risks in the threat model. Added email verification (migration 004).
+
 ## Next steps if resumed
 See the prioritised backlog in roadmap.md. Owner decisions pending: licence, hosting/SMTP, tile provider.

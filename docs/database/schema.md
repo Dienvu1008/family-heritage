@@ -7,6 +7,7 @@ Migrations: `apps/api/migrations/NNN_*.sql`, applied in order by `migrate()` (ap
 | 001_foundation | accounts, sessions, clans, branches, grants, persons, relationships, audit_log + immutability triggers |
 | 002_heritage | media, sources, claims (+ guard trigger, one-official index), claim_evidence, claim_reviews, invitations, person_links, memorials, graves, grave_persons, grave_events, notes, outbox, reminder_subscriptions, reminder_deliveries |
 | 003_account_recovery | password_resets |
+| 004_email_verification | accounts.email_verified_at, email_verifications |
 
 ## Tenant isolation pattern
 Clan-owned tables have `clan_id` and `UNIQUE (clan_id, id)`; foreign keys between clan-owned rows are composite `(clan_id, x_id) REFERENCES t (clan_id, id)`, so the database rejects cross-clan references even if application code has a bug.

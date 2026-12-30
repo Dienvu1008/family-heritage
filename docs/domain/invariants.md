@@ -15,6 +15,8 @@ Test files: `core/authz` = packages/core/test/authz.test.ts, `core/lunar` = pack
 | GN-5 | Both endpoints of a relationship belong to the relationship's clan. | Tenant isolation. | DB composite FK (clan_id, person_id) | Cross-clan edge via forged ids | api "database rejects cross-clan relationships" |
 | GN-6 | Relationships are never deleted; certainty changes are audited with a reason. | Historical preservation. | API (no delete endpoint), audit row with reason | Silent removal of a disputed parentage | api "relationship certainty…" |
 | GN-7 | A private (PERSONAL) person cannot be connected to shared persons. | A shared edge would reveal the private person. | API 422 | Private research leaking through relationship lists | api "personal persons are visible to the owner only…" |
+| GN-8 | Parentage is part of the child's record: PARENT_CHILD needs `relationship.edit` on the child's branch; SPOUSE needs it on either side. Recording or changing an OFFICIAL edge needs `claim.review`. | Branch boundaries; review gate for official data. | API | Editor of branch X fills the parent slots of a branch Y person, or marks edges official | review-fixes F1, F5/F9 |
+| GN-9 | Users who cannot read the whole clan receive one generic `relationship_conflict` for cycle, parent-count and duplicate rejections. | Rejections must not reveal hidden relationships. | API | Probing for a hidden path between two visible persons | review-fixes F5 |
 
 ## Governance and authorization
 
@@ -28,6 +30,10 @@ Test files: `core/authz` = packages/core/test/authz.test.ts, `core/lunar` = pack
 | GV-6 | CLAN_ADMIN exists only at clan scope; only the founder grant may lack a parent grant. | Prevents forged roots. | DB CHECKs + Core | Inserted root grant for a branch manager | core/authz "forged grant…" |
 | GV-7 | Grants are never deleted; every grant/revoke is audited in the same transaction. | Accountability. | DB trigger `grants_no_delete`; API | Covering tracks after misuse | api "audit log is append-only", "audits permission changes" |
 | GV-8 | All authorization is server-side; the UI permission summary is a hint only. | Frontend is untrusted. | API on every route | Hidden button bypassed with curl | all api tests call the API directly |
+| GV-9 | A grant never outlives the grant that authorised it (expiry capped on creation and checked in chain validation). | Peer admin grants do not cascade, so a temporary admin must not mint permanent admins. | API `capExpiry`; Core `effectiveGrants` | Temporary admin appoints a sock puppet | core/authz "expiry bound", review-fixes F2 |
+| GV-10 | Revoking an administrator can cascade to the administrators they appointed (`cascadeAdmins`). | Recovery after misuse of the peer model. | API revoke route | Rogue admin's appointees stay | review-fixes F2 |
+| GV-11 | Grants and their delegation checks are evaluated under the clan lock with fresh state. | No TOCTOU with concurrent revocation. | API | Grant issued from a just-revoked grant | design (lock), covered indirectly |
+| GV-12 | Only accounts with a verified email can receive grants by email. | Prevents pre-registering someone else's address to capture their grants. | API | Squatter receives an editor grant | review-fixes F3 |
 
 ## Privacy
 
@@ -38,7 +44,8 @@ Test files: `core/authz` = packages/core/test/authz.test.ts, `core/lunar` = pack
 | PR-3 | Exports contain only shared records visible to the caller, never PERSONAL ones (not even the caller's own), and only names for persons not known to be deceased. | Safe export. | API export query | GEDCOM file shared outside the family | her "GEDCOM export…" |
 | PR-4 | Exact grave coordinates and access instructions are shown only to holders of `grave.read_exact` or when the grave is marked MEMBERS; others get ~1 km approximation or nothing. Coordinates never enter the audit log. | Grave robbery / location privacy. | API presentation layer, audit payload design | Viewer finds an exact location | her "exact coordinates only for authorised users", "relocation keeps history…" |
 | PR-5 | Private content never appears in the shared audit log. | Audit readers are not owners. | API audit payloads | Admin reads a private note via audit | api/her assertions on audit contents |
-| PR-6 | Media is only served after authorization, with `nosniff`, sandbox CSP and no-store caching; type is detected from content; active formats (HTML, SVG) are rejected. | Stored XSS, IDOR. | API media routes | Uploaded HTML executes in app origin | her "validates content…" |
+| PR-6 | Media is only served after authorization, with `nosniff`, sandbox CSP and no-store caching; type is detected from content; active formats (HTML, SVG) are rejected. Uploads are authenticated before the body is read. | Stored XSS, IDOR, memory exhaustion. | API media routes | Uploaded HTML executes in app origin | her "validates content…", review-fixes F7 |
+| PR-7 | Sources are listed only if created by the caller or cited by a shared claim on a person visible to the caller. | Source titles describe people. | API | Viewer of branch A reads "birth certificate of <branch B person>" | review-fixes F6 |
 
 ## Claims and historical facts
 
@@ -64,7 +71,8 @@ Test files: `core/authz` = packages/core/test/authz.test.ts, `core/lunar` = pack
 
 | ID | Invariant | Enforcement | Test |
 |---|---|---|---|
-| IN-1 | Tokens are random 256-bit secrets stored only as SHA-256 hashes, delivered in the URL fragment. | API | her "full lifecycle" |
+| IN-1 | Tokens are random 256-bit secrets stored only as SHA-256 hashes, delivered in the URL fragment. The queued email body (which contains the link) is blanked once delivered or abandoned. | API, mail worker | her "full lifecycle", review-fixes F4 |
+| IN-7 | An email-restricted invitation can only be accepted by an account whose email is verified. Open-link invitations need no verification. | API | review-fixes F3 |
 | IN-2 | Single use; acceptance by the same account is idempotent; others get 410. | API with row lock | her "full lifecycle", "open links are single-use" |
 | IN-3 | Expired, revoked or declined invitations cannot be accepted. | API | her |
 | IN-4 | The inviter's delegation authority is checked when creating **and** when accepting. | Core `authorizeDelegation` | her "cannot exceed the inviter authority" |

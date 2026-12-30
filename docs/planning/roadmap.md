@@ -11,7 +11,7 @@
 | 6 Privacy & historical records | done | personal/shared/proposed/official, evidence; leak tests (invariants PR-1…PR-6) |
 | 7 Memorial & geographic | done | lunar calendar, memorials, reminders, graves, map, location privacy |
 | 8 Media & archive | done | storage boundary, validation, access control; thumbnails/OCR planned |
-| 9 Quality & optimisation | done | 110 unit/integration tests, 2 E2E flows, benchmark, CodeQL, backup drill, security review fixes |
+| 9 Quality & optimisation | done | 121 unit/integration tests, 2 E2E flows, benchmark, CodeQL, backup drill, independent security review with all findings fixed or documented |
 | 10 Release preparation | done except owner decisions | Dockerfile, release workflow, deployment docs, release checklist |
 
 ## Open decisions for the repository owner
@@ -24,6 +24,7 @@
 |---|---|---|
 | P1 | Shared rate-limit store (Redis) for multi-instance deployments | In-memory limits are per process |
 | P1 | MFA (TOTP/WebAuthn) for administrators | Admin accounts control official records |
+| P2 | Per-clan four-eyes rule (no self-approval) and two-admin approval for removing administrators | Separation of duties (threat model residual risks) |
 | P1 | S3-compatible storage adapter | Multi-instance media storage |
 | P1 | Data-subject request tooling: account deletion, redaction of a living person's data with audit tombstone | Legal obligations (privacy-model.md) |
 | P2 | GEDCOM import (into PERSONAL/PROPOSED, reviewed) | Onboarding existing trees |

@@ -62,7 +62,14 @@ export async function registerClaims(app: FastifyInstance, kit: Kit) {
 
   app.get('/clans/:clanId/sources', async (req) => {
     const c = await kit.clanRequest(req);
-    const r = await db.query<any>('SELECT id, kind, title, citation, media_id AS "mediaId", created_by AS "createdBy", created_at AS "createdAt" FROM sources WHERE clan_id=$1 ORDER BY created_at DESC LIMIT 500', [c.clanId]);
+    // Sources can describe people in branches the caller cannot read: list only the caller's own
+    // sources and those cited by shared claims on persons visible to the caller.
+    const r = await db.query<any>(
+      `SELECT s.id, s.kind, s.title, s.citation, s.media_id AS "mediaId", s.created_by AS "createdBy", s.created_at AS "createdAt"
+       FROM sources s WHERE s.clan_id = $1 AND (s.created_by = $4 OR EXISTS (
+         SELECT 1 FROM claim_evidence e JOIN claims cl ON cl.id = e.claim_id JOIN persons p ON p.id = cl.person_id
+         WHERE e.source_id = s.id AND cl.status IN ('PROPOSED','OFFICIAL','SUPERSEDED') AND ${kit.VISIBLE('p')}))
+       ORDER BY s.created_at DESC LIMIT 500`, kit.visParams(c));
     return r.rows;
   });
 
@@ -221,7 +228,9 @@ export async function registerClaims(app: FastifyInstance, kit: Kit) {
     const b = z.object({ sourceId: uuid, note: z.string().max(2000).default('') }).parse(req.body);
     await db.tx(async q => {
       const { claim, person } = await loadClaim(c, (req.params as any).claimId, q);
-      if (claim.author_id !== c.acct.id) c.require('claim.review', person.branch_id);
+      // Authors may document their own drafts and proposals; changing the support of an official or
+      // historical claim is a review decision.
+      if (claim.author_id !== c.acct.id || !['PERSONAL', 'PROPOSED'].includes(claim.status)) c.require('claim.review', person.branch_id);
       const src = await q.query('SELECT 1 FROM sources WHERE id=$1 AND clan_id=$2', [b.sourceId, c.clanId]);
       if (!src.rows[0]) throw new HttpError(422, 'unknown_source');
       await q.query('INSERT INTO claim_evidence (claim_id, source_id, note, added_by) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING', [claim.id, b.sourceId, b.note, c.acct.id]);
@@ -232,9 +241,14 @@ export async function registerClaims(app: FastifyInstance, kit: Kit) {
 
   app.get('/clans/:clanId/review-queue', async (req) => {
     const c = await kit.clanRequest(req);
+    // Filter by review scope in SQL (before LIMIT) so other branches' proposals cannot crowd out one's own.
+    const clanWide = c.can('claim.review', null);
+    const reviewBranches = clanWide ? c.ctx.branchIds : c.ctx.branchIds.filter(b => c.can('claim.review', b));
     const r = await db.query<any>(
       `SELECT cl.*, p.full_name, p.branch_id FROM claims cl JOIN persons p ON p.id = cl.person_id
-       WHERE cl.clan_id = $1 AND cl.status = 'PROPOSED' ORDER BY cl.created_at LIMIT 500`, [c.clanId]);
-    return r.rows.filter(x => c.can('claim.review', x.branch_id)).map(x => ({ ...claimDto(x), personName: x.full_name }));
+       WHERE cl.clan_id = $1 AND cl.status = 'PROPOSED'
+         AND (($2::boolean AND p.branch_id IS NULL) OR p.branch_id = ANY($3::uuid[]))
+       ORDER BY cl.created_at LIMIT 500`, [c.clanId, clanWide, reviewBranches]);
+    return r.rows.map(x => ({ ...claimDto(x), personName: x.full_name }));
   });
 }

@@ -7,7 +7,7 @@ export class HttpError extends Error {
   constructor(public status: number, public code: string, message?: string) { super(message ?? code); }
 }
 
-export interface Account { id: string; email: string; displayName: string }
+export interface Account { id: string; email: string; displayName: string; emailVerified: boolean }
 
 export interface AuthzCtx { grants: Grant[]; tree: BranchTree; branchIds: string[]; effective: Grant[] }
 
@@ -24,7 +24,7 @@ export interface ClanReq {
   readBranches: string[];
 }
 
-export interface Mailer { send(to: string, subject: string, body: string): Promise<void> }
+export interface Mailer { send(to: string, subject: string, body: string, q?: Queryable): Promise<void> }
 
 /** Shared services passed to route modules. */
 export interface Kit {

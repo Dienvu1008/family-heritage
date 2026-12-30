@@ -15,4 +15,4 @@ Principles: tests assert behaviour through the public API; critical rules are ad
 
 Run: `npm test` (unit + integration), `npm run e2e` (needs a Chromium/Edge), `npm run bench`, `npm run backup-drill` (needs PostgreSQL).
 
-Regression tests added for defects found during development: lunar month-boundary bug (2054-05-07, 2062-04-09), founder handover cascade, owner visibility after a record moves, shared-media uploader access, cycle check depth cut-off, concurrent migration race.
+Findings of the independent security review each have a test in apps/api/test/review-fixes.test.ts. Regression tests added for defects found during development: lunar month-boundary bug (2054-05-07, 2062-04-09), founder handover cascade, owner visibility after a record moves, shared-media uploader access, cycle check depth cut-off, concurrent migration race.

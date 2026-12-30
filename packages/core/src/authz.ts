@@ -133,6 +133,9 @@ export function effectiveGrants(all: readonly Grant[], tree: BranchTree, now: Da
         && ROLE_PERMISSIONS[parent.role].has('grant.create')
         && DELEGABLE_ROLES[parent.role].includes(g.role)
         && scopeContains(tree, parent.scope, g.scope)
+        // A grant never outlives the grant that authorised it (matters for peer CLAN_ADMIN grants,
+        // which do not cascade: a temporary admin cannot mint permanent admins).
+        && (parent.expiresAt === null || (g.expiresAt !== null && g.expiresAt <= parent.expiresAt))
         && check(parent, parentAt, depth + 1);
     } else if (ok) {
       ok = g.role === 'CLAN_ADMIN' && g.scope.branchId === null;

@@ -41,7 +41,12 @@ export async function registerMedia(app: FastifyInstance, kit: Kit) {
     return m;
   }
 
-  app.post('/clans/:clanId/media', { bodyLimit: kit.maxUploadBytes }, async (req, reply) => {
+  app.post('/clans/:clanId/media', {
+    bodyLimit: kit.maxUploadBytes,
+    // Authenticate before the (large) body is read, and limit upload rate per client.
+    onRequest: async (req) => { await kit.authenticate(req); },
+    config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
     const c = await kit.clanRequest(req);
     const qs = z.object({
       title: z.string().max(300).default(''), description: z.string().max(5000).default(''), filename: z.string().max(255).default(''),

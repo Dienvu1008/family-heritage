@@ -161,6 +161,19 @@ describe('clan admin handover (peer admins)', () => {
   });
 });
 
+describe('expiry bound (regression: temporary admin minting permanent admins)', () => {
+  it('a grant without expiry issued by an expiring grant is invalid; one capped at the parent expiry is valid until then', () => {
+    const w = world();
+    const tempAdmin = g('temp', 'CLAN_ADMIN', clan(), { grantedByGrantId: w.admin.id, expiresAt: new Date('2025-06-01') });
+    const permanent = g('sock', 'CLAN_ADMIN', clan(), { grantedByGrantId: tempAdmin.id, createdAt: new Date('2024-01-01') });
+    const capped = g('ok', 'CLAN_ADMIN', clan(), { grantedByGrantId: tempAdmin.id, createdAt: new Date('2024-01-01'), expiresAt: new Date('2025-06-01') });
+    const all = [...w.all, tempAdmin, permanent, capped];
+    expect(authorize(all, tree, 'sock', 'person.read', clan(), now).allowed).toBe(false);
+    expect(authorize(all, tree, 'ok', 'person.read', clan(), now).allowed).toBe(true);
+    expect(authorize(all, tree, 'ok', 'person.read', clan(), new Date('2025-07-01')).allowed).toBe(false);
+  });
+});
+
 describe('revocation authority', () => {
   it('anyone may resign their own grant', () => {
     const w = world();
