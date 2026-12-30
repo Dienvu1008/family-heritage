@@ -9,6 +9,8 @@ afterAll(async () => { await h?.close(); });
 
 describe('outbox delivery worker', () => {
   it('delivers queued mail once through a real nodemailer transport (JSON transport, no network)', async () => {
+    // The database may be shared with other suites (PostgreSQL in CI): drain earlier mail first.
+    while ((await deliverOutbox(h.db, { sendMail: async () => undefined }, 'x@example.test')).sent > 0) { /* drain */ }
     const u = await h.user('mail1');
     await h.call(null, 'POST', '/auth/password-reset/request', { email: u.email });
     const sent: any[] = [];

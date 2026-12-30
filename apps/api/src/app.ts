@@ -671,7 +671,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
       `SELECT id, actor_id AS "actorId", action, target_type AS "targetType", target_id AS "targetId", before, after, reason, at
        FROM audit_log WHERE clan_id = $1 AND ($2::bigint IS NULL OR id < $2) ORDER BY id DESC LIMIT $3`,
       [c.clanId, qs.before ?? null, qs.limit]);
-    return r.rows;
+    // node-postgres returns bigint as string, PGlite as number: normalise (ids stay far below 2^53).
+    return r.rows.map((x: any) => ({ ...x, id: Number(x.id) }));
   });
 
   const kit: Kit = {
