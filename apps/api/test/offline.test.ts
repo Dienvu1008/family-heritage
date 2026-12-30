@@ -13,8 +13,10 @@ const injectFetch = (): FetchLike => async (url, init) => {
   return { status: res.statusCode, ok: res.statusCode < 400, headers: { get: (n: string) => (res.headers[n.toLowerCase()] as string) ?? null }, json: async () => JSON.parse(res.body), text: async () => res.body };
 };
 
+let n = 0;
 async function world() {
-  const admin = await h.user('off_admin'), viewer = await h.user('off_viewer');
+  const k = ++n;
+  const admin = await h.user(`off_admin${k}`), viewer = await h.user(`off_viewer${k}`);
   const clan = (await post(admin.token, '/clans', { name: 'Họ Ngoại Tuyến' })).json.id;
   const A = (await post(admin.token, `/clans/${clan}/branches`, { name: 'Chi A' })).json.id;
   const B = (await post(admin.token, `/clans/${clan}/branches`, { name: 'Chi B' })).json.id;

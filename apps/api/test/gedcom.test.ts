@@ -82,7 +82,8 @@ describe('GEDCOM import workflow', () => {
 
     const done = await post(c.admin.token, `/clans/${c.id}/imports/${batch.id}/commit`, {});
     expect(done.status, JSON.stringify(done.json)).toBe(200);
-    expect(done.json.result).toMatchObject({ personsCreated: 8, relationshipsCreated: 7, cyclesPrevented: 0 });
+    // 3 families: each a marriage plus two parent links per child
+    expect(done.json.result).toMatchObject({ personsCreated: 8, relationshipsCreated: 9, cyclesPrevented: 0 });
     expect((await post(c.admin.token, `/clans/${c.id}/imports/${batch.id}/commit`, {})).json.error).toBe('illegal_transition');
 
     const persons = (await get(c.admin.token, `/clans/${c.id}/persons?q=Tổ`)).json;

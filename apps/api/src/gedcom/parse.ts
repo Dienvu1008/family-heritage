@@ -43,7 +43,7 @@ export function decode(buf: Buffer): { text: string; encoding: string } {
     return { text: swapped.toString('utf16le'), encoding: 'UTF-16BE' };
   }
   const head = buf.subarray(0, 4096).toString('latin1');
-  const charTag = head.match(/\n\s*1 CHAR\s+(\S+)/)?.[1]?.toUpperCase();
+  const charTag = head.match(/(?:^|\n)[ \t]*1 CHAR[ \t]+([^\s]+)/)?.[1]?.toUpperCase();
   if (charTag === 'ANSEL') throw new GedcomError('unsupported_encoding', 'ANSEL encoding is not supported; export the file as UTF-8');
   const text = buf.toString('utf8');
   if (text.includes('\uFFFD') && charTag !== 'UTF-8') throw new GedcomError('unsupported_encoding', `Unsupported character set ${charTag ?? 'unknown'}; export the file as UTF-8`);
@@ -74,7 +74,8 @@ export function parseGedDate(raw: string): HistoricalDate | null {
 export function parseGedcom(buf: Buffer): GedFile {
   const { text, encoding } = decode(buf);
   if (!/^\s*0 HEAD/.test(text.replace(/^\uFEFF/, ''))) throw new GedcomError('not_gedcom', 'File does not start with a GEDCOM header (0 HEAD)');
-  const out: GedFile = { version: null, encoding, persons: [], families: [], issues: [], ignoredTags: {} };
+  // Prototype-free map: tag names come from the file.
+  const out: GedFile = { version: null, encoding, persons: [], families: [], issues: [], ignoredTags: Object.create(null) };
   const sources = new Map<string, string>();
   const pendingSourceRefs: Array<{ person: GedPerson; xref: string }> = [];
   let rec: { kind: 'HEAD' | 'INDI' | 'FAM' | 'SOUR' | 'OTHER'; obj?: any } = { kind: 'OTHER' };

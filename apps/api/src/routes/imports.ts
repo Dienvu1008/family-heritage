@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ImportCommitBody, ImportUploadQuery } from '@fh/contracts';
 import { HttpError, type ClanReq, type Kit } from '../kit.js';
+import type { Queryable } from '../db.js';
 import { GedcomError } from '../gedcom/parse.js';
 import { analyse, commitImport, matchExisting, sha256, type Decision } from '../gedcom/import.js';
 
@@ -12,9 +13,10 @@ export async function registerImports(app: FastifyInstance, kit: Kit) {
   const { db } = kit;
   const uuid = z.uuid();
 
-  async function existingCandidates(c: ClanReq) {
+  /** Pass the transaction when called inside one (PGlite has a single connection: using `db` there would deadlock). */
+  async function existingCandidates(c: ClanReq, q: Queryable = db) {
     // Shared persons visible to the importer, with the official birth year if any.
-    const r = await db.query<any>(
+    const r = await q.query<any>(
       `SELECT p.id, p.full_name, (SELECT (cl.value->'date'->>'year')::int FROM claims cl
          WHERE cl.person_id = p.id AND cl.field = 'BIRTH_DATE' AND cl.status = 'OFFICIAL') AS birth_year
        FROM persons p WHERE ${kit.VISIBLE('p')} AND p.state IN ('SHARED','PROPOSED','APPROVED','OFFICIAL')`, kit.visParams(c));
@@ -97,7 +99,7 @@ export async function registerImports(app: FastifyInstance, kit: Kit) {
       if (!b || b.created_by !== c.acct.id) throw new HttpError(404, 'not_found');
       if (b.status !== 'PREVIEW') throw new HttpError(409, 'illegal_transition', 'This import was already committed or discarded');
       c.require('person.edit', b.branch_id); // re-check: authority may have changed since the upload
-      const allowed = new Set((await existingCandidates(c)).map(x => x.id as string));
+      const allowed = new Set((await existingCandidates(c, q)).map(x => x.id as string));
       let result;
       try {
         result = await commitImport(q, {
