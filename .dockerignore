@@ -1,12 +1,15 @@
 node_modules
 **/node_modules
 **/dist
+# Incremental build state from the host would make `tsc -b` skip compiling inside the image.
+**/*.tsbuildinfo
 .git
 .pglite-data
 uploads
 .e2e-uploads
 test-results
 playwright-report
+out
 *.log
 .env
 .env.*
