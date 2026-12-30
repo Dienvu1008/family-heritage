@@ -170,6 +170,7 @@ test('offline viewing: a downloaded branch opens without network and is wiped on
   await context.setOffline(false);
   await page.evaluate(() => { location.hash = '#/'; });
   await page.getByRole('button', { name: 'Đăng xuất' }).click();
+  await expect(page.getByRole('heading', { name: 'Đăng nhập' })).toBeVisible(); // logout (and cache wipe) finished
   await page.evaluate(() => { location.hash = '#/offline'; });
   await expect(page.getByText('Chưa có bản tải về.')).toBeVisible();
 });
