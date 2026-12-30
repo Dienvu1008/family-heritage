@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "Gia Phả",
+    "slug": "family-heritage",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "giapha",
+    "userInterfaceStyle": "light",
+    "platforms": ["android", "ios"],
+    "android": {
+      "package": "vn.familyheritage.app",
+      "permissions": ["CAMERA", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "POST_NOTIFICATIONS"],
+      "blockedPermissions": ["android.permission.READ_CONTACTS", "android.permission.RECORD_AUDIO", "android.permission.ACCESS_BACKGROUND_LOCATION"]
+    },
+    "ios": {
+      "bundleIdentifier": "vn.familyheritage.app",
+      "supportsTablet": true
+    },
+    "plugins": [
+      "expo-secure-store",
+      ["expo-location", { "locationWhenInUsePermission": "Ứng dụng dùng vị trí khi bạn bấm \"Ghi vị trí mộ\" để lưu toạ độ mộ phần. Vị trí không được theo dõi ở chế độ nền." }],
+      ["expo-image-picker", { "photosPermission": "Ứng dụng cần truy cập ảnh để bạn chọn ảnh tư liệu gia đình tải lên.", "cameraPermission": "Ứng dụng cần máy ảnh để bạn chụp ảnh tư liệu hoặc bia mộ.", "microphonePermission": false }],
+      ["expo-notifications", {}]
+    ],
+    "extra": {
+      "apiUrl": "https://giapha.example.vn"
+    }
+  }
+}

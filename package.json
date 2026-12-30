@@ -11,7 +11,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "typecheck": "tsc -b && tsc -p apps/web/tsconfig.json --noEmit",
+    "typecheck": "tsc -b && tsc -p apps/web/tsconfig.json --noEmit && tsc -p apps/mobile/tsconfig.json --noEmit",
     "test": "vitest run",
     "build": "tsc -b && vite build apps/web",
     "start": "node apps/api/dist/main.js",
@@ -25,8 +25,14 @@
   "devDependencies": {
     "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
+    "react-native": "0.88.2",
     "tsx": "^4.23.18",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2"
   }
 }
