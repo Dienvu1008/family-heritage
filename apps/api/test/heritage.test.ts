@@ -133,7 +133,7 @@ describe('invitations', () => {
     const p = await s.person(s.admin.token, 'Nguyễn Văn Cháu', { branchId: s.A });
     const inv = await post(s.admin.token, `/clans/${s.clan}/invitations`, { role: 'EDITOR', branchId: s.A, email: s.member.email, personId: p });
     expect(inv.status).toBe(201);
-    expect(inv.json.url).toContain('/invite#');
+    expect(inv.json.url).toContain('/#/invite/');
     const outbox = await h.db.query<any>('SELECT * FROM outbox WHERE recipient=$1', [s.member.email]);
     expect(outbox.rows[0].body).toContain(inv.json.token);
     // token is not stored in plaintext

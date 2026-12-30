@@ -51,6 +51,55 @@ describe('authentication', () => {
   });
 });
 
+describe('browser sessions and account recovery', () => {
+  const cookieOf = (res: any) => String(res.headers['set-cookie']).split(';')[0]!;
+
+  it('sets an HttpOnly SameSite=Strict cookie and enforces the CSRF header on writes', async () => {
+    const res = await h.app.inject({ method: 'POST', url: '/auth/register', payload: { email: 'cookie1@example.test', password: 'correct horse battery', displayName: 'c' } });
+    const sc = String(res.headers['set-cookie']);
+    expect(sc).toContain('HttpOnly');
+    expect(sc).toContain('SameSite=Strict');
+    const cookie = cookieOf(res);
+    expect((await h.app.inject({ method: 'GET', url: '/me', headers: { cookie } })).statusCode).toBe(200);
+    const noCsrf = await h.app.inject({ method: 'POST', url: '/clans', headers: { cookie }, payload: { name: 'x' } });
+    expect(noCsrf.statusCode).toBe(403);
+    expect(JSON.parse(noCsrf.body).error).toBe('csrf_check_failed');
+    expect((await h.app.inject({ method: 'POST', url: '/clans', headers: { cookie, 'x-fh-csrf': '1' }, payload: { name: 'x' } })).statusCode).toBe(201);
+    const out = await h.app.inject({ method: 'POST', url: '/auth/logout', headers: { cookie, 'x-fh-csrf': '1' } });
+    expect(out.statusCode).toBe(204);
+    expect(String(out.headers['set-cookie'])).toContain('Max-Age=0');
+    expect((await h.app.inject({ method: 'GET', url: '/me', headers: { cookie } })).statusCode).toBe(401);
+  });
+
+  it('password reset: no account enumeration, single use, expires, revokes sessions', async () => {
+    const u = await h.user('reset1');
+    const a = await h.call(null, 'POST', '/auth/password-reset/request', { email: u.email });
+    const b = await h.call(null, 'POST', '/auth/password-reset/request', { email: 'ghost@example.test' });
+    expect([a.status, b.status]).toEqual([202, 202]);
+    expect(a.json).toEqual(b.json);
+    const mail = await h.db.query<any>('SELECT body FROM outbox WHERE recipient=$1 ORDER BY id DESC LIMIT 1', [u.email]);
+    const token = mail.rows[0].body.match(/#\/reset\/([A-Za-z0-9_-]+)/)[1];
+    expect((await h.call(null, 'POST', '/auth/password-reset/confirm', { token, newPassword: 'a brand new password' })).status).toBe(204);
+    expect((await h.call(null, 'POST', '/auth/password-reset/confirm', { token, newPassword: 'another new password' })).status).toBe(410);
+    expect((await h.call(u.token, 'GET', '/me')).status).toBe(401); // old sessions revoked
+    expect((await h.call(null, 'POST', '/auth/login', { email: u.email, password: 'a brand new password' })).status).toBe(200);
+    await h.call(null, 'POST', '/auth/password-reset/request', { email: u.email });
+    await h.db.query("UPDATE password_resets SET expires_at = now() - interval '1 second' WHERE used_at IS NULL");
+    const mail2 = await h.db.query<any>('SELECT body FROM outbox WHERE recipient=$1 ORDER BY id DESC LIMIT 1', [u.email]);
+    const t2 = mail2.rows[0].body.match(/#\/reset\/([A-Za-z0-9_-]+)/)[1];
+    expect((await h.call(null, 'POST', '/auth/password-reset/confirm', { token: t2, newPassword: 'yet another password' })).status).toBe(410);
+  });
+
+  it('change password requires the current one and signs out other sessions', async () => {
+    const u = await h.user('chpw1');
+    const other = (await h.call(null, 'POST', '/auth/login', { email: u.email, password: 'correct horse battery' })).json.token;
+    expect((await h.call(u.token, 'POST', '/auth/change-password', { currentPassword: 'wrong', newPassword: 'new password 123' })).status).toBe(401);
+    expect((await h.call(u.token, 'POST', '/auth/change-password', { currentPassword: 'correct horse battery', newPassword: 'new password 123' })).status).toBe(204);
+    expect((await h.call(u.token, 'GET', '/me')).status).toBe(200);
+    expect((await h.call(other, 'GET', '/me')).status).toBe(401);
+  });
+});
+
 describe('tenant isolation (clans)', () => {
   it('non-members get 404 for every clan resource, and cannot reach persons by id from another clan URL', async () => {
     const a = await h.user('iso_a'), b = await h.user('iso_b');

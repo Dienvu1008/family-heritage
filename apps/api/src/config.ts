@@ -17,6 +17,8 @@ export function readConfig(env = process.env) {
     host: env.HOST ?? '127.0.0.1',
     maxUploadBytes: Number(env.MAX_UPLOAD_MB ?? 25) * 1024 * 1024,
     trustProxy: env.TRUST_PROXY === '1',
+    /** Built web client to serve at "/" (optional; a reverse proxy may serve it instead). */
+    webDir: env.WEB_DIR,
   };
 }
 
@@ -31,6 +33,6 @@ export async function start(cfg = readConfig()) {
   const applied = await migrate(db);
   if (applied.length) console.log('Applied migrations:', applied.join(', '));
   const app = await buildApp({ db, storage: new LocalStorage(cfg.uploadDir), publicUrl: cfg.publicUrl, maxUploadBytes: cfg.maxUploadBytes,
-    logger: cfg.production, trustProxy: cfg.trustProxy });
+    logger: cfg.production, trustProxy: cfg.trustProxy, secureCookies: cfg.publicUrl.startsWith('https://'), webDir: cfg.webDir });
   return { app, db, cfg };
 }

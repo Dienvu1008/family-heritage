@@ -1,4 +1,5 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import { resolve as resolvePath } from 'node:path';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import { z, ZodError } from 'zod';
@@ -30,6 +31,10 @@ export interface AppOptions {
   publicUrl?: string;
   maxUploadBytes?: number;
   logger?: boolean;
+  /** Add the Secure attribute to the session cookie (required in production behind HTTPS). */
+  secureCookies?: boolean;
+  /** Directory of the built web client to serve at "/". */
+  webDir?: string;
   /** Set when behind a reverse proxy so rate limits use the client IP. */
   trustProxy?: boolean;
 }
@@ -52,7 +57,26 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const now = opts.now ?? (() => new Date());
   // Default request logging records method/url/status only: no bodies, no Authorization header.
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 1_000_000, trustProxy: opts.trustProxy ?? false });
-  await app.register(helmet);
+  await app.register(helmet, {
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'"], // Leaflet sets inline styles on map tiles
+        imgSrc: ["'self'", 'data:', 'blob:', 'https://tile.openstreetmap.org'],
+        connectSrc: ["'self'"],
+        frameAncestors: ["'none'"],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+      },
+    },
+    crossOriginEmbedderPolicy: false,
+  });
+  if (opts.webDir) {
+    const { default: fastifyStatic } = await import('@fastify/static');
+    await app.register(fastifyStatic, { root: resolvePath(opts.webDir), index: ['index.html'], wildcard: false });
+  }
   await app.register(rateLimit, { global: false });
   const authLimit = { config: { rateLimit: opts.authRateLimit ?? { max: 10, timeWindow: '1 minute' } } };
 
@@ -66,18 +90,30 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   });
 
   // ---- authentication --------------------------------------------------------
-  const accountOf = new WeakMap<FastifyRequest, { id: string; email: string; displayName: string }>();
-  async function authenticate(req: FastifyRequest) {
+  // Sessions: opaque random tokens, stored hashed. Browsers use an HttpOnly SameSite=Strict cookie
+  // (token never readable by JavaScript); API clients may send "Authorization: Bearer".
+  // Cookie-authenticated state-changing requests must carry "X-FH-CSRF: 1" (a custom header cannot be
+  // sent cross-origin without a CORS preflight, which this API never allows).
+  const COOKIE = 'fh_session';
+  const sessionToken = (req: FastifyRequest): { token: string; viaCookie: boolean } | null => {
     const h = req.headers.authorization;
-    if (!h?.startsWith('Bearer ')) throw new HttpError(401, 'unauthenticated');
+    if (h?.startsWith('Bearer ')) return { token: h.slice(7), viaCookie: false };
+    const m = (req.headers.cookie ?? '').match(/(?:^|;\s*)fh_session=([A-Za-z0-9_-]{20,100})/);
+    return m ? { token: m[1]!, viaCookie: true } : null;
+  };
+  const setCookie = (reply: any, token: string, maxAgeSec: number) =>
+    reply.header('set-cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${opts.secureCookies ? '; Secure' : ''}`);
+
+  async function authenticate(req: FastifyRequest) {
+    const t = sessionToken(req);
+    if (!t) throw new HttpError(401, 'unauthenticated');
+    if (t.viaCookie && !['GET', 'HEAD'].includes(req.method) && req.headers['x-fh-csrf'] !== '1') throw new HttpError(403, 'csrf_check_failed');
     const r = await db.query<any>(
       `SELECT a.id, a.email, a.display_name FROM sessions s JOIN accounts a ON a.id = s.account_id
-       WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2`, [hashToken(h.slice(7)), now()]);
+       WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2`, [hashToken(t.token), now()]);
     const a = r.rows[0];
     if (!a) throw new HttpError(401, 'unauthenticated');
-    const acct = { id: a.id as string, email: a.email as string, displayName: a.display_name as string };
-    accountOf.set(req, acct);
-    return acct;
+    return { id: a.id as string, email: a.email as string, displayName: a.display_name as string };
   }
 
   async function newSession(q: Queryable, accountId: string) {
@@ -97,6 +133,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
           [b.email, await hashPassword(b.password), b.displayName]);
         return { id: ins.rows[0].id as string, ...(await newSession(q, ins.rows[0].id)) };
       });
+      setCookie(reply, r.token, SESSION_DAYS * 86400);
       return reply.status(201).send({ accountId: r.id, token: r.token, expiresAt: r.expiresAt });
     } catch (e: any) {
       if (e?.code === '23505') throw new HttpError(409, 'email_taken');
@@ -104,19 +141,69 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     }
   });
 
-  app.post('/auth/login', authLimit, async (req) => {
+  app.post('/auth/login', authLimit, async (req, reply) => {
     const b = z.object({ email, password: z.string().max(200) }).parse(req.body);
     const r = await db.query<any>('SELECT id, password_hash FROM accounts WHERE email = $1', [b.email]);
     const row = r.rows[0];
     const ok = await verifyPassword(b.password, row?.password_hash ?? DUMMY_HASH); // constant work either way
     if (!row || !ok) throw new HttpError(401, 'invalid_credentials');
     const s = await newSession(db, row.id);
+    setCookie(reply, s.token, SESSION_DAYS * 86400);
     return { token: s.token, expiresAt: s.expiresAt };
   });
 
   app.post('/auth/logout', async (req, reply) => {
     await authenticate(req);
-    await db.query('UPDATE sessions SET revoked_at = $2 WHERE token_hash = $1', [hashToken(req.headers.authorization!.slice(7)), now()]);
+    await db.query('UPDATE sessions SET revoked_at = $2 WHERE token_hash = $1', [hashToken(sessionToken(req)!.token), now()]);
+    setCookie(reply, '', 0);
+    return reply.status(204).send();
+  });
+
+  /** Sign out everywhere (e.g. lost phone). */
+  app.post('/auth/logout-all', async (req, reply) => {
+    const acct = await authenticate(req);
+    await db.query('UPDATE sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL', [acct.id, now()]);
+    setCookie(reply, '', 0);
+    return reply.status(204).send();
+  });
+
+  app.post('/auth/change-password', authLimit, async (req, reply) => {
+    const acct = await authenticate(req);
+    const b = z.object({ currentPassword: z.string().max(200), newPassword: password }).parse(req.body);
+    const r = await db.query<any>('SELECT password_hash FROM accounts WHERE id=$1', [acct.id]);
+    if (!(await verifyPassword(b.currentPassword, r.rows[0].password_hash))) throw new HttpError(401, 'invalid_credentials');
+    const t = sessionToken(req)!;
+    await db.tx(async q => {
+      await q.query('UPDATE accounts SET password_hash=$2 WHERE id=$1', [acct.id, await hashPassword(b.newPassword)]);
+      await q.query('UPDATE sessions SET revoked_at=$3 WHERE account_id=$1 AND token_hash<>$2 AND revoked_at IS NULL', [acct.id, hashToken(t.token), now()]);
+    });
+    return reply.status(204).send();
+  });
+
+  // Account recovery: single-use, 1-hour token by email. The response never reveals whether the email exists.
+  app.post('/auth/password-reset/request', authLimit, async (req, reply) => {
+    const b = z.object({ email }).parse(req.body);
+    const r = await db.query<any>('SELECT id FROM accounts WHERE email=$1', [b.email]);
+    if (r.rows[0]) {
+      const token = newToken();
+      await db.query('INSERT INTO password_resets (account_id, token_hash, expires_at) VALUES ($1,$2,$3)',
+        [r.rows[0].id, hashToken(token), new Date(now().getTime() + 3600_000)]);
+      await kit.mailer.send(b.email, 'Đặt lại mật khẩu Family Heritage',
+        `Mở liên kết sau trong vòng 1 giờ để đặt mật khẩu mới:\n${kit.publicUrl}/#/reset/${token}\n\nNếu bạn không yêu cầu, hãy bỏ qua thư này.`);
+    }
+    return reply.status(202).send({ ok: true });
+  });
+
+  app.post('/auth/password-reset/confirm', authLimit, async (req, reply) => {
+    const b = z.object({ token: z.string().min(20).max(200), newPassword: password }).parse(req.body);
+    await db.tx(async q => {
+      const r = await q.query<any>('SELECT * FROM password_resets WHERE token_hash=$1 FOR UPDATE', [hashToken(b.token)]);
+      const pr = r.rows[0];
+      if (!pr || pr.used_at || new Date(pr.expires_at) <= now()) throw new HttpError(410, 'reset_token_invalid');
+      await q.query('UPDATE password_resets SET used_at=$2 WHERE id=$1', [pr.id, now()]);
+      await q.query('UPDATE accounts SET password_hash=$2 WHERE id=$1', [pr.account_id, await hashPassword(b.newPassword)]);
+      await q.query('UPDATE sessions SET revoked_at=$2 WHERE account_id=$1 AND revoked_at IS NULL', [pr.account_id, now()]);
+    });
     return reply.status(204).send();
   });
 

@@ -49,7 +49,7 @@ export async function registerInvitations(app: FastifyInstance, kit: Kit) {
       return r.rows[0];
     });
     // Fragment (#) keeps the token out of server logs and Referer headers.
-    const url = `${kit.publicUrl}/invite#${token}`;
+    const url = `${kit.publicUrl}/#/invite/${token}`;
     if (b.email) {
       const clan = await db.query<any>('SELECT name FROM clans WHERE id=$1', [c.clanId]);
       await kit.mailer.send(b.email, `Lời mời tham gia ${clan.rows[0].name}`,
