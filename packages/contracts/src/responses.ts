@@ -5,9 +5,16 @@
  */
 import type { ClaimField, ClaimStatus, Confidence, HistoricalDate, LunarDate, Role, Action } from '@fh/core';
 
-export interface Account { id: string; email: string; displayName: string; emailVerified: boolean }
-export interface Session { token: string; expiresAt: string }
+export interface Account { id: string; email: string; displayName: string; emailVerified: boolean; mfaEnabled: boolean }
+/** `token` is present only for bearer sessions; cookie sessions keep the token in an HttpOnly cookie. */
+export interface Session { session: 'cookie' | 'bearer'; token?: string; expiresAt: string }
+export interface MfaChallenge { mfaRequired: true; challenge: string }
+export type LoginResult = Session | MfaChallenge;
 export interface Registered extends Session { accountId: string }
+export interface DeviceSession {
+  id: string; kind: 'COOKIE' | 'BEARER'; clientLabel: string; createdAt: string; lastUsedAt: string; expiresAt: string; mfa: boolean; current: boolean;
+}
+export interface MfaEnrollment { otpauthUri: string; secret: string }
 
 export interface ClanSummary { id: string; name: string; roles: Array<{ role: Role; branchId: string | null }> }
 export interface ClanMe {
@@ -96,4 +103,11 @@ export interface Media {
 }
 export interface Note { id: string; personId: string | null; visibility: 'PRIVATE' | 'SHARED'; body: string; ownerId: string; createdAt: string; updatedAt: string; ownerName?: string }
 
-export interface Meta { apiVersion: string; minClientApiVersion: string }
+export interface Meta {
+  apiVersion: string;
+  minClientApiVersion: string;
+  /** Optional server features a client can rely on when listed. */
+  capabilities: string[];
+  authModes: Array<'cookie' | 'bearer'>;
+  serverTime: string;
+}

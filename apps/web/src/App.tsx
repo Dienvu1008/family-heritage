@@ -5,8 +5,9 @@ import { Login, Register, Forgot, Reset, VerifyEmail, VerifyBanner } from './pag
 import { ClanList } from './pages/clans';
 import { ClanShell } from './pages/clan';
 import { Invite } from './pages/invite';
+import { Account } from './pages/account';
 
-export interface Me { id: string; email: string; displayName: string; emailVerified: boolean }
+export interface Me { id: string; email: string; displayName: string; emailVerified: boolean; mfaEnabled: boolean }
 const MeCtx = createContext<{ me: Me | null; refresh: () => Promise<void> }>({ me: null, refresh: async () => undefined });
 export const useMe = () => useContext(MeCtx);
 
@@ -25,6 +26,7 @@ export function App() {
   else if (first === 'reset' && second) page = <Reset token={second} />;
   else if (first === 'verify' && second) page = <VerifyEmail token={second} onDone={refresh} />;
   else if (!me) page = first === 'register' ? <Register /> : first === 'forgot' ? <Forgot /> : <Login />;
+  else if (first === 'account') page = <Account />;
   else if (first === 'clans' && second) page = <ClanShell clanId={second} rest={route.slice(2)} />;
   else page = <ClanList />;
 
@@ -33,7 +35,7 @@ export function App() {
       <header className="app-header">
         <a href={href('/')}>🏮 Gia Phả</a>
         <span className="spacer" />
-        {me && <span>{me.displayName}</span>}
+        {me && <a href={href('/account')} style={{ fontSize: '1rem' }}>{me.displayName}</a>}
         {me && <button onClick={async () => { await post('/auth/logout'); setMe(null); go('/'); }}>Đăng xuất</button>}
       </header>
       {me && !me.emailVerified && first !== 'verify' && <VerifyBanner />}

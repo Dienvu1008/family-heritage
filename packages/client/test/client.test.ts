@@ -107,6 +107,13 @@ describe('platform independence of shared packages', () => {
   const forbidden = [/\bwindow\./, /\bdocument\./, /\bnavigator\./, /\blocalStorage\b/, /\bsessionStorage\./, /\bprocess\./,
     /from 'node:/, /require\(/, /from 'react/, /from 'fastify/, /from 'pg'/];
   const walk = (d: string): string[] => readdirSync(d).flatMap(f => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]));
+  it('declared dependencies of shared packages stay minimal (no UI framework, server or platform libraries)', () => {
+    const deps = (p: string) => Object.keys(JSON.parse(readFileSync(`packages/${p}/package.json`, 'utf8')).dependencies ?? {}).sort();
+    expect(deps('core')).toEqual([]);
+    expect(deps('contracts')).toEqual(['@fh/core', 'zod']);
+    expect(deps('client')).toEqual(['@fh/contracts', '@fh/core']);
+  });
+
   it('web pages reach device APIs only through apps/web/src/platform.ts', () => {
     const device = [/\bnavigator\./, /\bsessionStorage\./, /\blocalStorage\b/];
     const hits = walk('apps/web/src/pages').flatMap(f => {

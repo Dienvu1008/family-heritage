@@ -113,6 +113,15 @@ export const MESSAGES: Record<string, string> = {
   conflict: 'Dữ liệu vừa được người khác thay đổi. Hãy tải lại trang và thử lại.',
   csrf_check_failed: 'Phiên làm việc không hợp lệ. Hãy tải lại trang.',
   network_error: 'Không kết nối được máy chủ. Kiểm tra mạng và thử lại.',
+  client_upgrade_required: 'Ứng dụng đã cũ. Hãy cập nhật lên phiên bản mới.',
+  mfa_challenge_invalid: 'Phiên đăng nhập đã hết hạn hoặc nhập sai quá nhiều lần. Hãy đăng nhập lại.',
+  invalid_mfa_code: 'Mã xác thực không đúng hoặc đã được dùng.',
+  mfa_step_up_required: 'Thao tác này cần xác nhận bằng mã xác thực hai bước.',
+  mfa_required_by_clan: 'Dòng họ yêu cầu quản trị viên bật xác thực hai bước (vào Tài khoản để bật).',
+  mfa_not_enabled: 'Bạn chưa bật xác thực hai bước.',
+  mfa_already_enabled: 'Xác thực hai bước đã được bật.',
+  mfa_needed_to_require: 'Hãy tự bật xác thực hai bước trước khi bắt buộc cho quản trị viên.',
+  invalid_password: 'Mật khẩu không đúng.',
   internal_error: 'Đã có lỗi hệ thống. Vui lòng thử lại.',
 };
 

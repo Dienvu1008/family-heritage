@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { get, post } from '../api';
+import { client, get, post } from '../api';
 import { FIELD_LABEL, formatValue, ROLE_HELP, ROLE_LABEL, CONFIDENCE_LABEL } from '../labels';
 import { href } from '../router';
 import { Badge, Confirm, Empty, ErrorBox, useAction, useLoad, F } from '../ui';
@@ -196,12 +196,30 @@ function IdentityLinks() {
   );
 }
 
+function ClanSettings() {
+  const { clanId } = useClan();
+  const s = useLoad(() => client.clans.settings(clanId), [clanId]);
+  const a = useAction();
+  if (!s.data) return null;
+  return (
+    <div className="card"><h2>Bảo mật dòng họ</h2>
+      <label style={{ display: 'flex', alignItems: 'center', fontWeight: 400 }}>
+        <input type="checkbox" checked={s.data.requireAdminMfa}
+          onChange={e => a.run(async () => { await client.clans.updateSettings(clanId, { requireAdminMfa: e.target.checked }); s.reload(); })} />
+        Bắt buộc quản trị viên và trưởng chi dùng xác thực hai bước khi phân quyền, mời người và đổi cấu hình
+      </label>
+      <ErrorBox error={a.error} />
+    </div>
+  );
+}
+
 export function Admin() {
   const { clanId, can } = useClan();
   return (
     <>
       <h1>Quản lý & phân quyền</h1>
       <Branches />
+      {can('clan.manage', null) && <ClanSettings />}
       {can('invite.create') && <Invitations />}
       {can('grant.create') && <Grants />}
       <IdentityLinks />

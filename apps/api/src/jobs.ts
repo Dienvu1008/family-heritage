@@ -20,6 +20,21 @@ try {
     if (!url || !from) throw new Error('SMTP_URL and MAIL_FROM are required for mail delivery');
     const r = await deliverOutbox(db, await smtpTransport(url), from);
     console.log(`Mail: ${r.sent} sent, ${r.failed} failed (will retry).`);
+  } else if (job === 'mfa-reset') {
+    // Operator recovery after out-of-band identity verification: removes MFA and signs the account out everywhere.
+    const email = (process.argv[3] ?? '').trim().toLowerCase();
+    const operator = process.env.OPERATOR_NAME;
+    if (!email || !operator) throw new Error('Usage: OPERATOR_NAME=<who> jobs.js mfa-reset <email>');
+    await db.tx(async q => {
+      const a = await q.query<any>('SELECT id FROM accounts WHERE email=$1', [email]);
+      if (!a.rows[0]) throw new Error('account not found');
+      const id = a.rows[0].id;
+      await q.query('UPDATE accounts SET mfa_secret_enc=NULL, mfa_pending_secret_enc=NULL, mfa_enabled_at=NULL, mfa_last_step=NULL, mfa_failures=0, mfa_locked_until=NULL WHERE id=$1', [id]);
+      await q.query('DELETE FROM mfa_recovery_codes WHERE account_id=$1', [id]);
+      await q.query('UPDATE sessions SET revoked_at=now() WHERE account_id=$1 AND revoked_at IS NULL', [id]);
+      await q.query("INSERT INTO audit_log (clan_id, actor_id, action, target_type, target_id, reason) VALUES (NULL, NULL, 'account.mfa_reset_by_operator', 'account', $1, $2)", [id, `operator: ${operator}`]);
+    });
+    console.log(`MFA removed and sessions revoked for ${email}.`);
   } else if (job === 'migrate') {
     console.log('Migrations are up to date.');
   } else {

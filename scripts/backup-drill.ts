@@ -46,7 +46,7 @@ const call = async (token: string | null, method: string, url: string, payload?:
   return JSON.parse(r.body || 'null');
 };
 const email = `drill.${Date.now()}@example.test`;
-const reg = await call(null, 'POST', '/auth/register', { email, password: 'drill password 123', displayName: 'Drill' });
+const reg = await call(null, 'POST', '/auth/register', { email, password: 'drill password 123', displayName: 'Drill', session: 'bearer' });
 const clan = await call(reg.token, 'POST', '/clans', { name: 'Họ Kiểm Thử Sao Lưu' });
 const p = await call(reg.token, 'POST', `/clans/${clan.id}/persons`, { fullName: 'Cụ Tổ Sao Lưu' });
 await call(reg.token, 'POST', `/clans/${clan.id}/persons/${p.id}/claims`, {
@@ -85,7 +85,7 @@ if (!blocked) throw new Error('audit_log append-only trigger missing after resto
 // The application works on the restored database (no pending migrations, login succeeds).
 if ((await migrate(restored)).length) throw new Error('restored database had pending migrations');
 const app2 = await buildApp({ db: restored });
-const login = await app2.inject({ method: 'POST', url: '/auth/login', payload: { email, password: 'drill password 123' } });
+const login = await app2.inject({ method: 'POST', url: '/auth/login', payload: { email, password: 'drill password 123', session: 'bearer' } });
 if (login.statusCode !== 200) throw new Error('login failed on restored database');
 const token = JSON.parse(login.body).token;
 const facts = JSON.parse((await app2.inject({ method: 'GET', url: `/clans/${clan.id}/persons/${p.id}/facts`, headers: { authorization: `Bearer ${token}` } })).body);

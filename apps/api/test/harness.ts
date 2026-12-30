@@ -29,7 +29,7 @@ export async function harness(): Promise<Harness> {
   const user: Harness['user'] = async (name, opts = {}) => {
     // Unique per run (suites may share one PostgreSQL database) and lower-case like the API stores it.
     const email = `${name}.${RUN}@example.test`.toLowerCase();
-    const r = await call(null, 'POST', '/auth/register', { email, password: 'correct horse battery', displayName: name });
+    const r = await call(null, 'POST', '/auth/register', { email, password: 'correct horse battery', displayName: name, session: 'bearer' });
     if (r.status !== 201) throw new Error('register failed ' + JSON.stringify(r));
     if (opts.verify !== false) {
       // Complete the real verification flow using the queued email.

@@ -9,7 +9,7 @@
  *
  * Authorization is always decided by the server; this client only transports requests.
  */
-import type { ErrorCode, ApiErrorBody, Input } from '@fh/contracts';
+import { API_VERSION, CLIENT_API_VERSION_HEADER, type ErrorCode, type ApiErrorBody, type Input } from '@fh/contracts';
 import type * as C from '@fh/contracts';
 import type * as R from '@fh/contracts';
 import { messageFor } from './i18n/vi.js';
@@ -63,10 +63,12 @@ const enc = encodeURIComponent;
 
 export function createApiClient(opts: ClientOptions) {
   const msg = opts.messages ?? messageFor;
+  const mode: 'cookie' | 'bearer' = opts.auth.kind;
 
   async function request<T>(method: string, path: string, body?: unknown, extra: { query?: Query; raw?: unknown } = {}): Promise<T> {
     const headers: Record<string, string> = { 'x-fh-csrf': '1' };
     if (opts.clientId) headers['x-fh-client'] = opts.clientId;
+    headers[CLIENT_API_VERSION_HEADER] = API_VERSION;
     let credentials: HttpRequestInit['credentials'] = 'omit';
     if (opts.auth.kind === 'cookie') credentials = opts.auth.credentials ?? 'same-origin';
     else {
@@ -102,8 +104,17 @@ export function createApiClient(opts: ClientOptions) {
     url: (path: string) => opts.baseUrl + path,
     meta: () => get<R.Meta>('/meta'),
     auth: {
-      register: (b: Input<typeof C.RegisterBody>) => post<R.Registered>('/auth/register', b),
-      login: (b: Input<typeof C.LoginBody>) => post<R.Session>('/auth/login', b),
+      register: (b: Input<typeof C.RegisterBody>) => post<R.Registered>('/auth/register', { session: mode, ...b }),
+      /** May return an MFA challenge; complete it with `loginMfa`. */
+      login: (b: Input<typeof C.LoginBody>) => post<R.LoginResult>('/auth/login', { session: mode, ...b }),
+      loginMfa: (b: Input<typeof C.MfaLoginBody>) => post<R.Session>('/auth/login/mfa', b),
+      sessions: () => get<R.DeviceSession[]>('/auth/sessions'),
+      revokeSession: (id: string) => post<void>(`/auth/sessions/${enc(id)}/revoke`),
+      mfaSetup: (password: string) => post<R.MfaEnrollment>('/auth/mfa/setup', { password }),
+      mfaActivate: (code: string) => post<{ recoveryCodes: string[] }>('/auth/mfa/activate', { code }),
+      mfaVerify: (code: string) => post<void>('/auth/mfa/verify', { code }),
+      mfaRecoveryCodes: () => post<{ recoveryCodes: string[] }>('/auth/mfa/recovery-codes'),
+      mfaDisable: (b: Input<typeof C.MfaDisableBody>) => post<void>('/auth/mfa/disable', b),
       logout: () => post<void>('/auth/logout'),
       logoutAll: () => post<void>('/auth/logout-all'),
       me: () => get<R.Account>('/me'),
@@ -121,6 +132,8 @@ export function createApiClient(opts: ClientOptions) {
       createBranch: (id: string, b: Input<typeof C.CreateBranchBody>) => post<R.Branch>(`${clan(id)}/branches`, b),
       audit: (id: string, q?: Input<typeof C.AuditQuery>) => get<R.AuditEntry[]>(`${clan(id)}/audit`, q as Query),
       exportGedcomUrl: (id: string) => opts.baseUrl + `${clan(id)}/export.ged`,
+      settings: (id: string) => get<{ name: string; description: string; requireAdminMfa: boolean }>(`${clan(id)}/settings`),
+      updateSettings: (id: string, b: Input<typeof C.ClanSettingsBody>) => request<{ name: string; description: string; requireAdminMfa: boolean }>('PATCH', `${clan(id)}/settings`, b),
     },
     persons: {
       search: (c: string, q?: Input<typeof C.PersonSearchQuery>) => get<R.Person[]>(`${clan(c)}/persons`, q as Query),

@@ -7,7 +7,11 @@ export function readConfig(env = process.env) {
   const production = env.NODE_ENV === 'production';
   if (production && !env.DATABASE_URL) throw new Error('DATABASE_URL is required in production');
   if (production && !env.PUBLIC_URL) throw new Error('PUBLIC_URL is required in production');
+  if (production && !env.FH_SECRET_KEY) throw new Error('FH_SECRET_KEY (32 random bytes, base64) is required in production');
+  if (env.FH_SECRET_KEY && Buffer.from(env.FH_SECRET_KEY, 'base64').length !== 32) throw new Error('FH_SECRET_KEY must decode to exactly 32 bytes');
   return {
+    secretKey: env.FH_SECRET_KEY,
+    rateLimitStore: (env.RATE_LIMIT_STORE === 'memory' ? 'memory' : 'database') as 'memory' | 'database',
     production,
     databaseUrl: env.DATABASE_URL,
     pgliteDir: env.PGLITE_DIR ?? './.pglite-data',
@@ -33,6 +37,7 @@ export async function start(cfg = readConfig()) {
   const applied = await migrate(db);
   if (applied.length) console.log('Applied migrations:', applied.join(', '));
   const app = await buildApp({ db, storage: new LocalStorage(cfg.uploadDir), publicUrl: cfg.publicUrl, maxUploadBytes: cfg.maxUploadBytes,
-    logger: cfg.production, trustProxy: cfg.trustProxy, secureCookies: cfg.publicUrl.startsWith('https://'), webDir: cfg.webDir });
+    logger: cfg.production, trustProxy: cfg.trustProxy, secureCookies: cfg.publicUrl.startsWith('https://'), webDir: cfg.webDir,
+    secretKey: cfg.secretKey, rateLimitStore: cfg.rateLimitStore });
   return { app, db, cfg };
 }

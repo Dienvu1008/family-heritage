@@ -23,7 +23,7 @@ const inject = async (token: string, method: string, url: string, payload?: unkn
   return r;
 };
 
-const reg = JSON.parse((await app.inject({ method: 'POST', url: '/auth/register', payload: { email: `bench.${Date.now()}@example.test`, password: 'bench password 123', displayName: 'Bench' } })).body);
+const reg = JSON.parse((await app.inject({ method: 'POST', url: '/auth/register', payload: { email: `bench.${Date.now()}@example.test`, password: 'bench password 123', displayName: 'Bench', session: 'bearer' } })).body);
 const T = reg.token as string;
 const clan = JSON.parse((await inject(T, 'POST', '/clans', { name: 'Bench clan' })).body).id as string;
 

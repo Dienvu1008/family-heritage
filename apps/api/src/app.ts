@@ -7,6 +7,7 @@ import {
   API_VERSION, MIN_CLIENT_API_VERSION, Id, RegisterBody, LoginBody, ChangePasswordBody, ResetRequestBody, ResetConfirmBody, TokenBody,
   CreateClanBody, CreateBranchBody, CreatePersonBody, UpdatePersonBody, PersonSearchQuery, TreeQuery, CreateRelationshipBody,
   RelationshipCertaintyBody, CreateGrantBody, RevokeGrantBody, AuditQuery, PARENT_SUBTYPES, SPOUSE_SUBTYPES,
+  MfaLoginBody, MfaSetupBody, MfaCodeBody, MfaDisableBody, ClanSettingsBody, CAPABILITIES, CLIENT_API_VERSION_HEADER,
 } from '@fh/contracts';
 import {
   authorizeWith, authorizeDelegation, authorizeRevocation, effectiveGrants, mapBranchTree, ROLES,
@@ -14,7 +15,9 @@ import {
 } from '@fh/core';
 import type { Db, Queryable } from './db.js';
 import { hashPassword, hashToken, newToken, verifyPassword } from './security.js';
-import { HttpError, SHARED_STATES, type AuthzCtx as Ctx, type ClanReq, type Kit, type Mailer } from './kit.js';
+import { HttpError, SHARED_STATES, type Account, type AuthzCtx as Ctx, type ClanReq, type Kit, type Mailer } from './kit.js';
+import { createMfa, MFA_MAX_ATTEMPTS } from './mfa.js';
+import { pgRateLimitStore } from './ratelimit.js';
 import { MemoryStorage, type Storage } from './storage.js';
 import { registerClaims } from './routes/claims.js';
 import { registerInvitations } from './routes/invitations.js';
@@ -42,7 +45,14 @@ export interface AppOptions {
   webDir?: string;
   /** Set when behind a reverse proxy so rate limits use the client IP. */
   trustProxy?: boolean;
+  /** 32-byte base64 key for encrypting secrets at rest (TOTP). Required in production. */
+  secretKey?: string;
+  /** 'database' (default): limits shared by all instances via PostgreSQL; 'memory': per process. */
+  rateLimitStore?: 'database' | 'memory';
 }
+
+/** Development-only key; production refuses to start without FH_SECRET_KEY (config.ts). */
+export const DEV_SECRET_KEY = Buffer.alloc(32, 7).toString('base64');
 
 /** Transactional outbox: mail is queued in the caller's transaction and delivered by the mail job. */
 export const outboxMailer = (db: Db): Mailer => ({
@@ -54,6 +64,10 @@ export const outboxMailer = (db: Db): Mailer => ({
 });
 
 const SESSION_DAYS = 30;
+/** Sessions unused for this long expire (lost/abandoned devices). */
+const IDLE_DAYS = 14;
+/** Sensitive operations need a second factor completed within this window (accounts with MFA). */
+const STEP_UP_MINUTES = 15;
 
 /** A delegated grant never outlives the grant that authorised it (a temporary admin cannot mint permanent ones). */
 export function capExpiry(requested: Date | null, parent: Grant): Date | null {
@@ -90,7 +104,18 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const { default: fastifyStatic } = await import('@fastify/static');
     await app.register(fastifyStatic, { root: resolvePath(opts.webDir), index: ['index.html'], wildcard: false });
   }
-  await app.register(rateLimit, { global: false });
+  await app.register(rateLimit, {
+    global: false,
+    ...(opts.rateLimitStore === 'memory' ? {} : { store: pgRateLimitStore(db) as any }),
+  });
+  // Clients built against an API major version older than the supported minimum are told to update.
+  app.addHook('onRequest', async (req, reply) => {
+    const v = req.headers[CLIENT_API_VERSION_HEADER];
+    if (typeof v === 'string' && /^\d+/.test(v) && Number(v.split('.')[0]) < Number(MIN_CLIENT_API_VERSION)) {
+      return reply.status(426).send({ error: 'client_upgrade_required', message: `Minimum client API version is ${MIN_CLIENT_API_VERSION}` });
+    }
+  });
+  const mfa = createMfa(opts.secretKey ?? DEV_SECRET_KEY, now);
   const authLimit = { config: { rateLimit: opts.authRateLimit ?? { max: 10, timeWindow: '1 minute' } } };
 
   app.setErrorHandler((err, _req, reply) => {
@@ -119,24 +144,43 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const setCookie = (reply: any, token: string, maxAgeSec: number) =>
     reply.header('set-cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${opts.secureCookies ? '; Secure' : ''}`);
 
-  async function authenticate(req: FastifyRequest) {
+  async function authenticate(req: FastifyRequest): Promise<Account> {
     const t = sessionToken(req);
     if (!t) throw new HttpError(401, 'unauthenticated');
     if (t.viaCookie && !['GET', 'HEAD'].includes(req.method) && req.headers['x-fh-csrf'] !== '1') throw new HttpError(403, 'csrf_check_failed');
     const r = await db.query<any>(
-      `SELECT a.id, a.email, a.display_name, a.email_verified_at FROM sessions s JOIN accounts a ON a.id = s.account_id
-       WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2`, [hashToken(t.token), now()]);
+      `SELECT s.id AS session_id, s.kind, s.last_used_at, s.mfa_at, a.id, a.email, a.display_name, a.email_verified_at, a.deleted_at
+       FROM sessions s JOIN accounts a ON a.id = s.account_id
+       WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2 AND s.last_used_at > $3`,
+      [hashToken(t.token), now(), new Date(now().getTime() - IDLE_DAYS * 86400_000)]);
     const a = r.rows[0];
-    if (!a) throw new HttpError(401, 'unauthenticated');
-    return { id: a.id as string, email: a.email as string, displayName: a.display_name as string, emailVerified: a.email_verified_at != null };
+    // A bearer token is only accepted as a bearer header and a cookie session only as a cookie.
+    if (!a || a.deleted_at || (a.kind === 'BEARER') === t.viaCookie) throw new HttpError(401, 'unauthenticated');
+    // Sliding idle timeout; write at most once per hour per session.
+    if (now().getTime() - new Date(a.last_used_at).getTime() > 3600_000) {
+      await db.query('UPDATE sessions SET last_used_at = $2 WHERE id = $1', [a.session_id, now()]);
+    }
+    return {
+      id: a.id as string, email: a.email as string, displayName: a.display_name as string, emailVerified: a.email_verified_at != null,
+      sessionId: a.session_id as string, mfaAt: a.mfa_at ? new Date(a.mfa_at) : null,
+    };
   }
 
-  async function newSession(q: Queryable, accountId: string) {
+  async function newSession(q: Queryable, accountId: string, kind: 'COOKIE' | 'BEARER', req: FastifyRequest, mfa = false) {
     const token = newToken();
     const expires = new Date(now().getTime() + SESSION_DAYS * 86400_000);
-    await q.query('INSERT INTO sessions (account_id, token_hash, expires_at) VALUES ($1,$2,$3)', [accountId, hashToken(token), expires]);
+    const label = String(req.headers['x-fh-client'] ?? req.headers['user-agent'] ?? '').replace(/[^\x20-\x7e]/g, '').slice(0, 120);
+    await q.query('INSERT INTO sessions (account_id, token_hash, expires_at, kind, client_label, last_used_at, created_at, mfa_at) VALUES ($1,$2,$3,$4,$5,$6,$6,$7)',
+      [accountId, hashToken(token), expires, kind, label, now(), mfa ? now() : null]);
     return { token, expiresAt: expires };
   }
+
+  /** Cookie sessions never expose the token to JavaScript; bearer sessions never set a cookie. */
+  function sendSession(reply: any, kind: 'COOKIE' | 'BEARER', s: { token: string; expiresAt: Date }, extra: object = {}) {
+    if (kind === 'COOKIE') { setCookie(reply, s.token, SESSION_DAYS * 86400); return { session: 'cookie', expiresAt: s.expiresAt, ...extra }; }
+    return { session: 'bearer', token: s.token, expiresAt: s.expiresAt, ...extra };
+  }
+  const kindOf = (mode: 'cookie' | 'bearer') => (mode === 'bearer' ? 'BEARER' : 'COOKIE') as 'COOKIE' | 'BEARER';
 
   const DUMMY_HASH = await hashPassword('dummy-password-for-timing');
 
@@ -147,10 +191,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
         const ins = await q.query<any>('INSERT INTO accounts (email, password_hash, display_name) VALUES ($1,$2,$3) RETURNING id',
           [b.email, await hashPassword(b.password), b.displayName]);
         await sendVerification(q, ins.rows[0].id, b.email);
-        return { id: ins.rows[0].id as string, ...(await newSession(q, ins.rows[0].id)) };
+        return { id: ins.rows[0].id as string, s: await newSession(q, ins.rows[0].id, kindOf(b.session), req) };
       });
-      setCookie(reply, r.token, SESSION_DAYS * 86400);
-      return reply.status(201).send({ accountId: r.id, token: r.token, expiresAt: r.expiresAt });
+      return reply.status(201).send(sendSession(reply, kindOf(b.session), r.s, { accountId: r.id }));
     } catch (e: any) {
       if (e?.code === '23505') throw new HttpError(409, 'email_taken');
       throw e;
@@ -159,13 +202,61 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   app.post('/auth/login', authLimit, async (req, reply) => {
     const b = LoginBody.parse(req.body);
-    const r = await db.query<any>('SELECT id, password_hash FROM accounts WHERE email = $1', [b.email]);
+    const r = await db.query<any>('SELECT id, password_hash, mfa_enabled_at, deleted_at FROM accounts WHERE email = $1', [b.email]);
     const row = r.rows[0];
     const ok = await verifyPassword(b.password, row?.password_hash ?? DUMMY_HASH); // constant work either way
-    if (!row || !ok) throw new HttpError(401, 'invalid_credentials');
-    const s = await newSession(db, row.id);
-    setCookie(reply, s.token, SESSION_DAYS * 86400);
-    return { token: s.token, expiresAt: s.expiresAt };
+    if (!row || !ok || row.deleted_at) throw new HttpError(401, 'invalid_credentials');
+    if (row.mfa_enabled_at) {
+      // Second factor required: issue a short-lived challenge instead of a session.
+      const challenge = newToken();
+      await db.query('INSERT INTO mfa_challenges (account_id, token_hash, session_kind, expires_at) VALUES ($1,$2,$3,$4)',
+        [row.id, hashToken(challenge), kindOf(b.session), new Date(now().getTime() + 5 * 60_000)]);
+      return reply.status(200).send({ mfaRequired: true, challenge });
+    }
+    const s = await newSession(db, row.id, kindOf(b.session), req);
+    return sendSession(reply, kindOf(b.session), s);
+  });
+
+  /** Second login step for accounts with MFA. */
+  app.post('/auth/login/mfa', authLimit, async (req, reply) => {
+    const b = MfaLoginBody.parse(req.body);
+    const out = await db.tx(async q => {
+      const r = await q.query<any>('SELECT * FROM mfa_challenges WHERE token_hash=$1 FOR UPDATE', [hashToken(b.challenge)]);
+      const ch = r.rows[0];
+      if (!ch || ch.used_at || new Date(ch.expires_at) <= now() || ch.attempts >= MFA_MAX_ATTEMPTS) throw new HttpError(401, 'mfa_challenge_invalid');
+      const ok = await mfa.verifyAndConsume(q, ch.account_id, b.code);
+      if (!ok) {
+        await q.query('UPDATE mfa_challenges SET attempts = attempts + 1 WHERE id=$1', [ch.id]);
+        return { failed: true as const };
+      }
+      await q.query('UPDATE mfa_challenges SET used_at=$2 WHERE id=$1', [ch.id, now()]);
+      return { failed: false as const, kind: ch.session_kind as 'COOKIE' | 'BEARER', s: await newSession(q, ch.account_id, ch.session_kind, req, true) };
+    });
+    if (out.failed) throw new HttpError(401, 'invalid_mfa_code');
+    return sendSession(reply, out.kind, out.s);
+  });
+
+  // ---- sessions / devices ----------------------------------------------------
+  /** Signed-in devices of the caller (e.g. to sign out a lost phone). Tokens are never returned. */
+  app.get('/auth/sessions', async (req) => {
+    const acct = await authenticate(req);
+    const r = await db.query<any>(
+      `SELECT id, kind, client_label, created_at, last_used_at, expires_at, mfa_at FROM sessions
+       WHERE account_id=$1 AND revoked_at IS NULL AND expires_at > $2 AND last_used_at > $3 ORDER BY last_used_at DESC`,
+      [acct.id, now(), new Date(now().getTime() - IDLE_DAYS * 86400_000)]);
+    return r.rows.map(s => ({
+      id: s.id, kind: s.kind, clientLabel: s.client_label, createdAt: s.created_at, lastUsedAt: s.last_used_at,
+      expiresAt: s.expires_at, mfa: !!s.mfa_at, current: s.id === acct.sessionId,
+    }));
+  });
+
+  app.post('/auth/sessions/:id/revoke', async (req, reply) => {
+    const acct = await authenticate(req);
+    const id = uuid.safeParse((req.params as any).id);
+    if (!id.success) throw new HttpError(404, 'not_found');
+    const r = await db.query<any>('UPDATE sessions SET revoked_at=$3 WHERE id=$1 AND account_id=$2 AND revoked_at IS NULL RETURNING id', [id.data, acct.id, now()]);
+    if (!r.rows[0]) throw new HttpError(404, 'not_found');
+    return reply.status(204).send();
   });
 
   app.post('/auth/logout', async (req, reply) => {
@@ -186,6 +277,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   app.post('/auth/change-password', authLimit, async (req, reply) => {
     const acct = await authenticate(req);
     const b = ChangePasswordBody.parse(req.body);
+    await requireStepUp(acct);
     const r = await db.query<any>('SELECT password_hash FROM accounts WHERE id=$1', [acct.id]);
     if (!(await verifyPassword(b.currentPassword, r.rows[0].password_hash))) throw new HttpError(401, 'invalid_credentials');
     const t = sessionToken(req)!;
@@ -261,7 +353,93 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     return reply.status(204).send();
   });
 
-  app.get('/me', async (req) => authenticate(req));
+  app.get('/me', async (req) => {
+    const a = await authenticate(req);
+    const m = await db.query<any>('SELECT mfa_enabled_at FROM accounts WHERE id=$1', [a.id]);
+    return { id: a.id, email: a.email, displayName: a.displayName, emailVerified: a.emailVerified, mfaEnabled: !!m.rows[0].mfa_enabled_at };
+  });
+
+  // ---- two-factor authentication (TOTP) -------------------------------------
+  async function mfaEnabled(q: Queryable, accountId: string) {
+    return !!(await q.query<any>('SELECT mfa_enabled_at FROM accounts WHERE id=$1', [accountId])).rows[0]?.mfa_enabled_at;
+  }
+  const recentMfa = (a: Account) => !!a.mfaAt && now().getTime() - a.mfaAt.getTime() < STEP_UP_MINUTES * 60_000;
+  /** Accounts with MFA must have completed a second factor recently on this session. */
+  async function requireStepUp(a: Account) {
+    if (await mfaEnabled(db, a.id) && !recentMfa(a)) throw new HttpError(403, 'mfa_step_up_required', 'Confirm with your authenticator code');
+  }
+  async function checkPassword(accountId: string, password: string) {
+    const r = await db.query<any>('SELECT password_hash FROM accounts WHERE id=$1', [accountId]);
+    if (!(await verifyPassword(password, r.rows[0].password_hash))) throw new HttpError(401, 'invalid_password');
+  }
+
+  app.post('/auth/mfa/setup', authLimit, async (req) => {
+    const a = await authenticate(req);
+    const b = MfaSetupBody.parse(req.body);
+    await checkPassword(a.id, b.password);
+    if (await mfaEnabled(db, a.id)) throw new HttpError(409, 'mfa_already_enabled');
+    const e = await mfa.beginEnrollment(db, a.id, a.email);
+    return { otpauthUri: e.uri, secret: e.secret };
+  });
+
+  app.post('/auth/mfa/activate', authLimit, async (req) => {
+    const a = await authenticate(req);
+    const b = MfaCodeBody.parse(req.body);
+    const codes = await db.tx(async q => {
+      const c = await mfa.activate(q, a.id, b.code);
+      if (!c) return null;
+      await q.query('UPDATE sessions SET mfa_at=$2 WHERE id=$1', [a.sessionId, now()]);
+      // Other devices must sign in again with the second factor.
+      await q.query('UPDATE sessions SET revoked_at=$3 WHERE account_id=$1 AND id<>$2 AND revoked_at IS NULL', [a.id, a.sessionId, now()]);
+      await audit(q, null, a.id, 'account.mfa_enable', 'account', a.id, null, null);
+      return c;
+    });
+    if (!codes) throw new HttpError(401, 'invalid_mfa_code');
+    return { recoveryCodes: codes };
+  });
+
+  /** Step-up: confirm the second factor on the current session. */
+  app.post('/auth/mfa/verify', authLimit, async (req, reply) => {
+    const a = await authenticate(req);
+    const b = MfaCodeBody.parse(req.body);
+    const ok = await db.tx(async q => {
+      if (!(await mfaEnabled(q, a.id))) throw new HttpError(409, 'mfa_not_enabled');
+      const v = await mfa.verifyAndConsume(q, a.id, b.code);
+      if (v) await q.query('UPDATE sessions SET mfa_at=$2 WHERE id=$1', [a.sessionId, now()]);
+      return v;
+    });
+    if (!ok) throw new HttpError(401, 'invalid_mfa_code');
+    return reply.status(204).send();
+  });
+
+  app.post('/auth/mfa/recovery-codes', authLimit, async (req) => {
+    const a = await authenticate(req);
+    if (!(await mfaEnabled(db, a.id))) throw new HttpError(409, 'mfa_not_enabled');
+    await requireStepUp(a);
+    const codes = await db.tx(async q => {
+      const c = await mfa.regenerateRecoveryCodes(q, a.id);
+      await audit(q, null, a.id, 'account.mfa_recovery_rotate', 'account', a.id, null, null);
+      return c;
+    });
+    return { recoveryCodes: codes };
+  });
+
+  app.post('/auth/mfa/disable', authLimit, async (req, reply) => {
+    const a = await authenticate(req);
+    const b = MfaDisableBody.parse(req.body);
+    await checkPassword(a.id, b.password);
+    await db.tx(async q => {
+      if (!(await mfaEnabled(q, a.id))) throw new HttpError(409, 'mfa_not_enabled');
+      if (!(await mfa.verifyAndConsume(q, a.id, b.code))) throw new HttpError(401, 'invalid_mfa_code');
+      // Disabling MFA is refused while the account administers a clan that requires it.
+      const req2 = await q.query<any>(`SELECT 1 FROM grants g JOIN clans c ON c.id=g.clan_id
+        WHERE g.subject_id=$1 AND g.revoked_at IS NULL AND g.role IN ('CLAN_ADMIN','BRANCH_MANAGER') AND c.require_admin_mfa LIMIT 1`, [a.id]);
+      if (req2.rows.length) throw new HttpError(409, 'mfa_required_by_clan', 'A clan you administer requires two-factor authentication');
+      await mfa.disable(q, a.id);
+      await audit(q, null, a.id, 'account.mfa_disable', 'account', a.id, null, null);
+    });
+    return reply.status(204).send();
+  });
 
   // ---- authorization context --------------------------------------------------
   async function loadCtx(q: Queryable, clanId: string): Promise<Ctx> {
@@ -569,6 +747,37 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     };
   });
 
+  async function governanceGuard(c: ClanReq) {
+    const r = await db.query<any>('SELECT require_admin_mfa FROM clans WHERE id=$1', [c.clanId]);
+    if (r.rows[0]?.require_admin_mfa && !(await mfaEnabled(db, c.acct.id))) {
+      throw new HttpError(403, 'mfa_required_by_clan', 'This clan requires two-factor authentication for administrators');
+    }
+    await requireStepUp(c.acct);
+  }
+
+  app.get('/clans/:clanId/settings', async (req) => {
+    const c = await clanRequest(req);
+    const r = await db.query<any>('SELECT name, description, require_admin_mfa FROM clans WHERE id=$1', [c.clanId]);
+    return { name: r.rows[0].name, description: r.rows[0].description, requireAdminMfa: r.rows[0].require_admin_mfa };
+  });
+
+  app.patch('/clans/:clanId/settings', async (req) => {
+    const c = await clanRequest(req);
+    c.require('clan.manage', null);
+    const b = ClanSettingsBody.parse(req.body);
+    await governanceGuard(c);
+    // Turning the policy on requires the administrator to use MFA themselves (no self-lockout).
+    if (b.requireAdminMfa && !(await mfaEnabled(db, c.acct.id))) throw new HttpError(409, 'mfa_needed_to_require', 'Enable two-factor authentication first');
+    return db.tx(async q => {
+      const before = (await q.query<any>('SELECT name, description, require_admin_mfa FROM clans WHERE id=$1 FOR UPDATE', [c.clanId])).rows[0];
+      const next = { name: b.name ?? before.name, description: b.description ?? before.description, requireAdminMfa: b.requireAdminMfa ?? before.require_admin_mfa };
+      await q.query('UPDATE clans SET name=$2, description=$3, require_admin_mfa=$4 WHERE id=$1', [c.clanId, next.name, next.description, next.requireAdminMfa]);
+      await audit(q, c.clanId, c.acct.id, 'clan.settings', 'clan', c.clanId,
+        { name: before.name, requireAdminMfa: before.require_admin_mfa }, { name: next.name, requireAdminMfa: next.requireAdminMfa });
+      return next;
+    });
+  });
+
   // ---- grants (delegation) ----------------------------------------------------
   app.post('/clans/:clanId/grants', async (req, reply) => {
     const c = await clanRequest(req);
@@ -579,6 +788,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     if (!authorizeDelegation(c.ctx.grants, c.ctx.tree, c.acct.id, b.role, c.scope(b.branchId), now()).allowed) {
       throw new HttpError(403, 'forbidden', 'Delegation denied');
     }
+    await governanceGuard(c);
     const out = await db.tx(async q => {
       // Re-check under the clan lock with fresh state (no TOCTOU with concurrent revocations).
       await q.query('SELECT pg_advisory_xact_lock(hashtext($1))', [c.clanId]);
@@ -619,6 +829,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     const grantId = uuid.safeParse((req.params as any).grantId);
     const b = RevokeGrantBody.parse(req.body ?? {});
     if (!grantId.success || !c.ctx.grants.some(g => g.id === grantId.data)) throw new HttpError(404, 'not_found');
+    // Resigning one's own grant is always possible; revoking others is a governance action.
+    if (c.ctx.grants.find(g => g.id === grantId.data)!.subjectId !== c.acct.id) await governanceGuard(c);
     await db.tx(async q => {
       await q.query('SELECT pg_advisory_xact_lock(hashtext($1))', [c.clanId]);
       const fresh = await loadCtx(q, c.clanId);
@@ -665,7 +877,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const kit: Kit = {
     db, now, storage: opts.storage ?? new MemoryStorage(), mailer: opts.mailer ?? outboxMailer(db),
     publicUrl: opts.publicUrl ?? 'http://localhost:5173', maxUploadBytes: opts.maxUploadBytes ?? 25 * 1024 * 1024,
-    authenticate, loadCtx, clanRequest, visiblePerson, audit, VISIBLE, visParams, personDto,
+    authenticate, loadCtx, clanRequest, visiblePerson, audit, VISIBLE, visParams, personDto, governanceGuard,
   };
   app.decorate('fhKit', kit); // for background jobs (reminders) running in-process or via the jobs CLI
   await registerClaims(app, kit);
@@ -677,7 +889,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   await registerExport(app, kit);
 
   /** Public: lets any client (web, mobile, desktop) check compatibility before use. */
-  app.get('/meta', async () => ({ apiVersion: API_VERSION, minClientApiVersion: MIN_CLIENT_API_VERSION }));
+  app.get('/meta', async () => ({
+    apiVersion: API_VERSION, minClientApiVersion: MIN_CLIENT_API_VERSION, capabilities: [...CAPABILITIES],
+    authModes: ['cookie', 'bearer'], serverTime: now().toISOString(),
+  }));
 
   app.get('/healthz', async () => {
     await db.query('SELECT 1');

@@ -32,8 +32,20 @@ export const HistoricalDateInput = z.object({
 });
 
 // ---- accounts ---------------------------------------------------------------
-export const RegisterBody = z.object({ email: Email, password: Password, displayName: z.string().trim().min(1).max(200) });
-export const LoginBody = z.object({ email: Email, password: z.string().max(200) });
+/** 'cookie' (browsers: HttpOnly cookie, token never in the body) or 'bearer' (native apps: token in the body, no cookie). */
+export const SessionMode = z.enum(['cookie', 'bearer']).default('cookie');
+export const RegisterBody = z.object({ email: Email, password: Password, displayName: z.string().trim().min(1).max(200), session: SessionMode });
+export const LoginBody = z.object({ email: Email, password: z.string().max(200), session: SessionMode });
+export const MfaCode = z.string().trim().min(6).max(20);
+export const MfaLoginBody = z.object({ challenge: Token, code: MfaCode });
+export const MfaSetupBody = z.object({ password: z.string().max(200) });
+export const MfaCodeBody = z.object({ code: MfaCode });
+export const MfaDisableBody = z.object({ password: z.string().max(200), code: MfaCode });
+export const ClanSettingsBody = z.object({
+  name: z.string().trim().min(1).max(200).optional(), description: z.string().max(5000).optional(),
+  /** Administrators must use two-factor authentication for governance actions in this clan. */
+  requireAdminMfa: z.boolean().optional(),
+});
 export const ChangePasswordBody = z.object({ currentPassword: z.string().max(200), newPassword: Password });
 export const ResetRequestBody = z.object({ email: Email });
 export const ResetConfirmBody = z.object({ token: Token, newPassword: Password });

@@ -33,7 +33,7 @@ describe('authentication', () => {
     expect(bad.status).toBe(401);
     const unknown = await h.call(null, 'POST', '/auth/login', { email: 'nobody@example.test', password: 'wrong password!!' });
     expect(unknown.json).toEqual(bad.json); // no account enumeration via login
-    const ok = await h.call(null, 'POST', '/auth/login', { email: u.email, password: 'correct horse battery' });
+    const ok = await h.call(null, 'POST', '/auth/login', { email: u.email, password: 'correct horse battery', session: 'bearer' });
     expect(ok.status).toBe(200);
     await h.call(ok.json.token, 'POST', '/auth/logout');
     expect((await h.call(ok.json.token, 'GET', '/me')).status).toBe(401);
@@ -92,7 +92,7 @@ describe('browser sessions and account recovery', () => {
 
   it('change password requires the current one and signs out other sessions', async () => {
     const u = await h.user('chpw1');
-    const other = (await h.call(null, 'POST', '/auth/login', { email: u.email, password: 'correct horse battery' })).json.token;
+    const other = (await h.call(null, 'POST', '/auth/login', { email: u.email, password: 'correct horse battery', session: 'bearer' })).json.token;
     expect((await h.call(u.token, 'POST', '/auth/change-password', { currentPassword: 'wrong', newPassword: 'new password 123' })).status).toBe(401);
     expect((await h.call(u.token, 'POST', '/auth/change-password', { currentPassword: 'correct horse battery', newPassword: 'new password 123' })).status).toBe(204);
     expect((await h.call(u.token, 'GET', '/me')).status).toBe(200);

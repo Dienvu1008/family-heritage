@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { post } from '../api';
+import { client, post } from '../api';
 import { useMe } from '../App';
 import { href, go } from '../router';
 import { ErrorBox, useAction } from '../ui';
@@ -15,11 +15,33 @@ async function continueAfterAuth() {
 export function Login() {
   const { refresh } = useMe();
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
+  const [challenge, setChallenge] = useState<string | null>(null); const [code, setCode] = useState('');
   const a = useAction();
+  const done = async () => { await refresh(); await continueAfterAuth(); };
+  if (challenge) return (
+    <main><div className="card" style={{ maxWidth: 480, margin: '2rem auto' }}>
+      <h1>Xác thực hai bước</h1>
+      <p className="muted">Nhập mã 6 số trong ứng dụng xác thực trên điện thoại, hoặc một mã khôi phục.</p>
+      <form onSubmit={async e => { e.preventDefault(); if (await a.run(() => client.auth.loginMfa({ challenge, code }))) await done(); }}>
+        <label htmlFor="code">Mã xác thực</label>
+        <input id="code" inputMode="numeric" autoComplete="one-time-code" required value={code} onChange={e => setCode(e.target.value)} />
+        <ErrorBox error={a.error} />
+        <div className="row" style={{ marginTop: '1rem' }}>
+          <button disabled={a.busy}>Xác nhận</button>
+          <button type="button" className="secondary" onClick={() => { setChallenge(null); setCode(''); }}>Quay lại</button>
+        </div>
+      </form>
+    </div></main>
+  );
   return (
     <main><div className="card" style={{ maxWidth: 480, margin: '2rem auto' }}>
       <h1>Đăng nhập</h1>
-      <form onSubmit={async e => { e.preventDefault(); if (await a.run(() => post('/auth/login', { email, password }))) { await refresh(); continueAfterAuth(); } }}>
+      <form onSubmit={async e => {
+        e.preventDefault();
+        let r: Awaited<ReturnType<typeof client.auth.login>> | undefined;
+        if (!(await a.run(async () => { r = await client.auth.login({ email, password }); }))) return;
+        if (r && 'mfaRequired' in r) setChallenge(r.challenge); else await done();
+      }}>
         <label htmlFor="email">Email</label>
         <input id="email" type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} />
         <label htmlFor="pw">Mật khẩu</label>

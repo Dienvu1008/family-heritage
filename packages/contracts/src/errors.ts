@@ -10,6 +10,8 @@ export const ERROR_CODES = [
   'relocation_target_requires_relocation', 'reset_token_invalid', 'self_relationship', 'self_relocation',
   'shared_note_requires_person', 'too_many_biological_parents', 'unauthenticated', 'unknown_branch', 'unknown_source',
   'unsupported_media_type', 'validation_failed', 'verification_token_invalid', 'verified_account_not_found',
+  'client_upgrade_required', 'mfa_challenge_invalid', 'invalid_mfa_code', 'mfa_step_up_required', 'mfa_required_by_clan',
+  'mfa_not_enabled', 'mfa_already_enabled', 'mfa_needed_to_require', 'invalid_password',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

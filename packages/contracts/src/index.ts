@@ -13,3 +13,7 @@ export * from './errors.js';
  */
 export const API_VERSION = '1';
 export const MIN_CLIENT_API_VERSION = '1';
+/** Header in which clients send the API major version they were built against. */
+export const CLIENT_API_VERSION_HEADER = 'x-fh-api-version';
+/** Server capabilities (additive within one API version). */
+export const CAPABILITIES = ['sessions.devices', 'mfa.totp', 'ratelimit.shared'] as const;

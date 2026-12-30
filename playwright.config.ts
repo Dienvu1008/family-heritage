@@ -24,7 +24,7 @@ export default defineConfig({
     command: 'node node_modules/tsx/dist/cli.mjs apps/api/src/main.ts',
     url: `http://127.0.0.1:${PORT}/healthz`,
     reuseExistingServer: false,
-    timeout: 120_000,
+    timeout: 300_000, // cold start on slow machines (embedded PGlite + tsx compile)
     env: { PORT: String(PORT), HOST: '127.0.0.1', WEB_DIR: 'apps/web/dist', PGLITE_DIR: 'memory://', PUBLIC_URL: `http://127.0.0.1:${PORT}`, UPLOAD_DIR: './.e2e-uploads' },
   },
 });

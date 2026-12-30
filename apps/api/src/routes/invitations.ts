@@ -28,6 +28,7 @@ export async function registerInvitations(app: FastifyInstance, kit: Kit) {
     const b = CreateInvitationBody.parse(req.body);
     c.checkBranch(b.branchId);
     c.require('invite.create', b.branchId);
+    await kit.governanceGuard(c);
     const d = authorizeDelegation(c.ctx.grants, c.ctx.tree, c.acct.id, b.role, c.scope(b.branchId), kit.now());
     if (!d.allowed) throw new HttpError(403, 'forbidden', `Delegation denied: ${d.reason}`);
     if (b.personId) {

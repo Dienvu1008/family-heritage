@@ -38,3 +38,13 @@ seg.txt
 fix-pages.cjs
 probe.log
 probe.err
+fix-mfa.cjs
+fix-gov.cjs
+fix-rl.cjs
+fix-bearer.cjs
+fix-webmfa.cjs
+sec.log
+pk.log
+full.log
+done.flag
+e2e.flag

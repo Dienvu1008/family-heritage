@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { HistoricalDate } from '@fh/core';
-import { errorText } from './api';
+import { client, errorText } from './api';
 import { STATUS } from './labels';
 
 export function Badge({ status }: { status: string }) {
@@ -10,7 +10,24 @@ export function Badge({ status }: { status: string }) {
 
 export function ErrorBox({ error }: { error: unknown }) {
   if (!error) return null;
+  if ((error as any)?.code === 'mfa_step_up_required') return <StepUp />;
   return <div className="error" role="alert">{errorText(error)}</div>;
+}
+
+/** Sensitive actions need a recent second factor: confirm here, then repeat the action. */
+function StepUp() {
+  const [code, setCode] = useState(''); const [done, setDone] = useState(false); const [err, setErr] = useState<unknown>(null);
+  if (done) return <div className="ok" role="status">Đã xác nhận. Hãy thực hiện lại thao tác.</div>;
+  return (
+    <div className="error" role="alert">
+      Thao tác này cần xác nhận bằng mã xác thực hai bước.
+      <div className="row" style={{ marginTop: '.4rem' }}>
+        <input aria-label="Mã xác thực" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value)} style={{ maxWidth: 160 }} />
+        <button type="button" onClick={async () => { try { await client.auth.mfaVerify(code); setDone(true); } catch (e) { setErr(e); } }}>Xác nhận</button>
+      </div>
+      {!!err && <div>{errorText(err)}</div>}
+    </div>
+  );
 }
 
 /** Form field: the control is nested in its <label>, so the label is always programmatically associated. */

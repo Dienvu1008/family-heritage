@@ -7,7 +7,13 @@ export class HttpError extends Error {
   constructor(public status: number, public code: string, message?: string) { super(message ?? code); }
 }
 
-export interface Account { id: string; email: string; displayName: string; emailVerified: boolean }
+export interface Account {
+  id: string; email: string; displayName: string; emailVerified: boolean;
+  /** Current session (for device management and step-up). */
+  sessionId: string;
+  /** When this session last completed a second factor. */
+  mfaAt: Date | null;
+}
 
 export interface AuthzCtx { grants: Grant[]; tree: BranchTree; branchIds: string[]; effective: Grant[] }
 
@@ -45,6 +51,11 @@ export interface Kit {
   VISIBLE(alias?: string): string;
   visParams(c: ClanReq): unknown[];
   personDto(r: any): any;
+  /**
+   * Before governance actions (grants, revocations, invitations, clan settings): enforces the clan's
+   * "administrators must use MFA" policy and a recent second factor for accounts with MFA.
+   */
+  governanceGuard(c: ClanReq): Promise<void>;
 }
 
 /** States of a person record visible beyond its owner. */
