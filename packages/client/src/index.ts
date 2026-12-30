@@ -7,3 +7,4 @@ export * from './http.js';
 export * from './platform.js';
 export * from './app-logic.js';
 export * from './i18n/vi.js';
+export * from './offline.js';

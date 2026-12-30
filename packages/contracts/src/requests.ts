@@ -174,6 +174,13 @@ export const AccountDeletionBody = z.object({
   confirm: z.literal('DELETE'),
 });
 export const WorkspaceDeleteBody = z.object({ dryRun: z.boolean().default(true), password: z.string().max(200).optional() });
+export const ImportUploadQuery = z.object({ filename: z.string().max(255).default(''), branchId: Id.optional() });
+/** Per GEDCOM record: create a new person (default), skip it, or add its facts as proposals to an existing person. */
+export const ImportCommitBody = z.object({
+  decisions: z.record(z.string().max(40), z.union([z.enum(['NEW', 'SKIP']), z.object({ mergeInto: Id })])).default({}),
+});
+export const OfflineSnapshotQuery = z.object({ branchId: Id.optional() });
+export const OfflineCheckBody = z.object({ leaseIds: z.array(Id).max(100) });
 export const UpdateNoteBody = z.object({ body: z.string().trim().min(1).max(20000) });
 
 /** Input type of a schema (what a client sends). */

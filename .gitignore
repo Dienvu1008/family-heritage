@@ -60,3 +60,14 @@ p3.flag
 p3b.log
 p3b.flag
 fix-vm.cjs
+fix-imp.cjs
+fix-off.cjs
+ged.log
+ged.flag
+fix-lazy.cjs
+job.log
+checks.log
+fix-ci2.cjs
+scan-tx.cjs
+scan-tx.log
+fix-map.cjs

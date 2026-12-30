@@ -27,6 +27,8 @@ import { registerMedia } from './routes/media.js';
 import { registerNotes } from './routes/notes.js';
 import { registerExport } from './routes/export.js';
 import { registerAccount } from './routes/account.js';
+import { registerImports } from './routes/imports.js';
+import { registerOffline } from './routes/offline.js';
 
 export { HttpError };
 
@@ -894,6 +896,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   await registerNotes(app, kit);
   await registerExport(app, kit);
   await registerAccount(app, kit);
+  await registerImports(app, kit);
+  await registerOffline(app, kit);
 
   /** Public: lets any client (web, mobile, desktop) check compatibility before use. */
   app.get('/meta', async () => ({
