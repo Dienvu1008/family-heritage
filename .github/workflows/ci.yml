@@ -55,7 +55,7 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      # Uses the Google Chrome preinstalled on ubuntu-latest (no browser download).
       - run: npm run e2e
         env: { CI: "1" }
       - uses: actions/upload-artifact@v4

@@ -13,7 +13,9 @@ export default defineConfig({
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,
-    channel: process.env.CI ? undefined : 'msedge',
+    // Use the browser already installed on the machine: Edge on Windows dev machines, Google Chrome on
+    // GitHub's Ubuntu runners (avoids a slow browser + apt download on every CI run).
+    channel: process.env.CI ? 'chrome' : 'msedge',
     trace: 'retain-on-failure',
     locale: 'vi-VN',
     timezoneId: 'Asia/Ho_Chi_Minh',
