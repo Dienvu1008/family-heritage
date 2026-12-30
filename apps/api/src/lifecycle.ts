@@ -163,8 +163,8 @@ export async function processDeletionRequests(db: Db, now: Date, dryRun = false)
 }
 
 /** Backup/restore verification: every live media object exists and matches its recorded SHA-256. */
-export async function verifyMedia(db: Db, storage: Storage) {
-  const rows = (await db.query<any>('SELECT id, storage_key, sha256, display_key, thumb_key FROM media WHERE purged_at IS NULL')).rows;
+export async function verifyMedia(db: Db, storage: Storage, clanId?: string) {
+  const rows = (await db.query<any>('SELECT id, storage_key, sha256, display_key, thumb_key FROM media WHERE purged_at IS NULL AND ($1::uuid IS NULL OR clan_id = $1)', [clanId ?? null])).rows;
   const missing: string[] = [], corrupt: string[] = [];
   for (const m of rows) {
     try {

@@ -95,7 +95,8 @@ if (!blocked) throw new Error('audit_log append-only trigger missing after resto
 // The application works on the restored database (no pending migrations, login succeeds).
 if ((await migrate(restored)).length) throw new Error('restored database had pending migrations');
 cpSync(backupUploads, restoredUploads, { recursive: true });
-const media = await verifyMedia(restored, new LocalStorage(restoredUploads));
+// Only this drill's clan: in CI the database is shared with test suites that use in-memory storage.
+const media = await verifyMedia(restored, new LocalStorage(restoredUploads), clan.id);
 if (media.checked < 1 || media.missing.length || media.corrupt.length) throw new Error('media verification failed ' + JSON.stringify(media));
 const app2 = await buildApp({ db: restored, storage: new LocalStorage(restoredUploads) });
 const login = await app2.inject({ method: 'POST', url: '/auth/login', payload: { email, password: 'drill password 123', session: 'bearer' } });
