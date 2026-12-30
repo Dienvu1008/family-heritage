@@ -4,7 +4,7 @@ import {
   daysInLunarMonth, LunarCalendarError,
 } from '../src/index.js';
 
-// Reference data: widely published Vietnamese calendar facts (T?t = lunar 1/1; public holidays).
+// Reference data: widely published Vietnamese calendar facts (Tết = lunar 1/1; public holidays).
 const TET: Array<[number, string]> = [
   [2000, '2000-02-05'], [2010, '2010-02-14'], [2015, '2015-02-19'], [2018, '2018-02-16'],
   [2019, '2019-02-05'], [2020, '2020-01-25'], [2021, '2021-02-12'], [2022, '2022-02-01'],
@@ -14,7 +14,7 @@ const TET: Array<[number, string]> = [
 const parse = (s: string) => { const [y, m, d] = s.split('-').map(Number); return { year: y!, month: m!, day: d! }; };
 
 describe('lunar calendar', () => {
-  it.each(TET)('T?t %i falls on %s', (year, iso) => {
+  it.each(TET)('Tết %i falls on %s', (year, iso) => {
     expect(lunarToSolar({ year, month: 1, day: 1, leap: false })).toEqual(parse(iso));
     expect(solarToLunar(parse(iso))).toEqual({ year, month: 1, day: 1, leap: false });
   });
@@ -66,7 +66,7 @@ describe('lunar calendar', () => {
     expect(() => solarToLunar({ year: 2023, month: 2, day: 30 })).toThrow(LunarCalendarError);
   });
 
-  it('time zone matters: 1968 T?t is 29 Jan at UTC+7 and 30 Jan at UTC+8', () => {
+  it('time zone matters: 1968 Tết is 29 Jan at UTC+7 and 30 Jan at UTC+8', () => {
     expect(lunarToSolar({ year: 1968, month: 1, day: 1, leap: false }, 7)).toEqual(parse('1968-01-29'));
     expect(lunarToSolar({ year: 1968, month: 1, day: 1, leap: false }, 8)).toEqual(parse('1968-01-30'));
   });

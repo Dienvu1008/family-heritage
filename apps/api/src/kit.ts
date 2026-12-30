@@ -1,0 +1,51 @@
+import type { FastifyRequest } from 'fastify';
+import type { Action, BranchTree, Grant, Scope } from '@fh/core';
+import type { Db, Queryable } from './db.js';
+import type { Storage } from './storage.js';
+
+export class HttpError extends Error {
+  constructor(public status: number, public code: string, message?: string) { super(message ?? code); }
+}
+
+export interface Account { id: string; email: string; displayName: string }
+
+export interface AuthzCtx { grants: Grant[]; tree: BranchTree; branchIds: string[]; effective: Grant[] }
+
+/** Authenticated request inside a clan the caller is a member of. */
+export interface ClanReq {
+  acct: Account;
+  clanId: string;
+  ctx: AuthzCtx;
+  scope(branchId?: string | null): Scope;
+  can(action: Action, branchId?: string | null): boolean;
+  require(action: Action, branchId?: string | null): void;
+  checkBranch(branchId: string | null | undefined): void;
+  readAll: boolean;
+  readBranches: string[];
+}
+
+export interface Mailer { send(to: string, subject: string, body: string): Promise<void> }
+
+/** Shared services passed to route modules. */
+export interface Kit {
+  db: Db;
+  now(): Date;
+  storage: Storage;
+  mailer: Mailer;
+  publicUrl: string;
+  maxUploadBytes: number;
+  authenticate(req: FastifyRequest): Promise<Account>;
+  loadCtx(q: Queryable, clanId: string): Promise<AuthzCtx>;
+  clanRequest(req: FastifyRequest, q?: Queryable): Promise<ClanReq>;
+  /** Person row if visible to the caller, else 404. */
+  visiblePerson(c: ClanReq, id: string, q?: Queryable): Promise<any>;
+  audit(q: Queryable, clanId: string | null, actor: string, action: string, targetType: string, targetId: string | null,
+    before: unknown, after: unknown, reason?: string): Promise<void>;
+  /** SQL predicate on persons alias; params $1..$4 from visParams. */
+  VISIBLE(alias?: string): string;
+  visParams(c: ClanReq): unknown[];
+  personDto(r: any): any;
+}
+
+/** States of a person record visible beyond its owner. */
+export const SHARED_STATES = ['SHARED', 'PROPOSED', 'APPROVED', 'OFFICIAL'];

@@ -4,7 +4,7 @@ import { migrate, openPglite, openPostgres, type Db } from '../src/db.js';
 
 export interface Harness {
   db: Db; app: FastifyInstance;
-  call(token: string | null, method: 'GET' | 'POST', url: string, body?: unknown): Promise<{ status: number; json: any }>;
+  call(token: string | null, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, body?: unknown): Promise<{ status: number; json: any }>;
   user(name: string): Promise<{ token: string; id: string; email: string }>;
   close(): Promise<void>;
 }

@@ -1,11 +1,11 @@
 # Lunar calendar
 
-Implementation: `packages/core/src/lunar.ts` (H? Ng?c �?c astronomical algorithm, time zone parameter, default UTC+7).
+Implementation: `packages/core/src/lunar.ts` (Hồ Ngọc Đức astronomical algorithm, time zone parameter, default UTC+7).
 
 ## Validation
-- T?t (1/1) for 14 years 2000-2028 against published Vietnamese calendars.
+- Tết (1/1) for 14 years 2000-2028 against published Vietnamese calendars.
 - Leap months for 2012, 2014, 2017, 2020, 2023, 2025 and absence in 2021, 2022, 2024.
-- Public holidays: Trung Thu, Gi? T?, �oan Ng?.
+- Public holidays: Trung Thu (15/8), Giỗ Tổ Hùng Vương (10/3), Đoan Ngọ (5/5).
 - 1968 UTC+7 vs UTC+8 difference (Vietnamese and Chinese calendars diverged).
 - Round trip of every day 1900-2100.
 - Supported range 1000-2199; accuracy outside roughly 1800-2199 is unvalidated.

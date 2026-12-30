@@ -8,3 +8,12 @@ dist/
 coverage/
 uploads/
 scratch.ts
+scan.cjs
+scan-lines.cjs
+scan-out.txt
+fix-enc.cjs
+test.log
+test.err
+tsc.log
+probe.log
+probe.err

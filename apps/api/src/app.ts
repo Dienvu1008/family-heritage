@@ -8,18 +8,40 @@ import {
 } from '@fh/core';
 import type { Db, Queryable } from './db.js';
 import { hashPassword, hashToken, newToken, verifyPassword } from './security.js';
+import { HttpError, SHARED_STATES, type AuthzCtx as Ctx, type ClanReq, type Kit, type Mailer } from './kit.js';
+import { MemoryStorage, type Storage } from './storage.js';
+import { registerClaims } from './routes/claims.js';
+import { registerInvitations } from './routes/invitations.js';
+import { registerMemorials } from './routes/memorials.js';
+import { registerGraves } from './routes/graves.js';
+import { registerMedia } from './routes/media.js';
+import { registerNotes } from './routes/notes.js';
+import { registerExport } from './routes/export.js';
 
-export class HttpError extends Error {
-  constructor(public status: number, public code: string, message?: string) { super(message ?? code); }
+export { HttpError };
+
+export interface AppOptions {
+  db: Db;
+  authRateLimit?: { max: number; timeWindow: string };
+  now?: () => Date;
+  storage?: Storage;
+  mailer?: Mailer;
+  /** Base URL of the web client, used in invitation links. */
+  publicUrl?: string;
+  maxUploadBytes?: number;
+  logger?: boolean;
+  /** Set when behind a reverse proxy so rate limits use the client IP. */
+  trustProxy?: boolean;
 }
 
-export interface AppOptions { db: Db; authRateLimit?: { max: number; timeWindow: string }; now?: () => Date }
+/** Development mailer: writes to the outbox table only (a worker would deliver). */
+export const outboxMailer = (db: Db): Mailer => ({
+  send: async (to, subject, body) => {
+    await db.query("INSERT INTO outbox (channel, recipient, subject, body) VALUES ('EMAIL',$1,$2,$3)", [to, subject, body]);
+  },
+});
 
 const SESSION_DAYS = 30;
-/** States visible to branch-authorised readers. Everything else is owner-only. */
-const SHARED_STATES = ['SHARED', 'PROPOSED', 'APPROVED', 'OFFICIAL'];
-
-interface Ctx { grants: Grant[]; tree: BranchTree; branchIds: string[]; effective: Grant[] }
 
 const email = z.email().transform(s => s.trim().toLowerCase());
 const password = z.string().min(10).max(200);
@@ -28,7 +50,8 @@ const uuid = z.uuid();
 export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const { db } = opts;
   const now = opts.now ?? (() => new Date());
-  const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
+  // Default request logging records method/url/status only: no bodies, no Authorization header.
+  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 1_000_000, trustProxy: opts.trustProxy ?? false });
   await app.register(helmet);
   await app.register(rateLimit, { global: false });
   const authLimit = { config: { rateLimit: opts.authRateLimit ?? { max: 10, timeWindow: '1 minute' } } };
@@ -115,7 +138,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   }
 
   /** Authenticated + member of the clan (else 404: do not reveal clan existence). */
-  async function clanRequest(req: FastifyRequest, q: Queryable = db) {
+  async function clanRequest(req: FastifyRequest, q: Queryable = db): Promise<ClanReq> {
     const acct = await authenticate(req);
     const clanId = uuid.safeParse((req.params as any).clanId);
     if (!clanId.success) throw new HttpError(404, 'not_found');
@@ -133,9 +156,8 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // Which branches may the caller read persons in?
     const readAll = can('person.read', null);
     const readBranches = readAll ? ctx.branchIds : ctx.branchIds.filter(b => can('person.read', b));
-    return { acct, clanId: clanId.data, ctx, scope, can, require, checkBranch, readAll, readBranches };
+    return { acct, clanId: clanId.data, ctx, scope, can, require, checkBranch, readAll, readBranches } satisfies ClanReq;
   }
-  type ClanReq = Awaited<ReturnType<typeof clanRequest>>;
 
   async function audit(q: Queryable, clanId: string | null, actor: string, action: string, targetType: string, targetId: string | null,
     before: unknown, after: unknown, reason?: string) {
@@ -408,8 +430,26 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     return r.rows;
   });
 
-  app.get('/healthz', async () => ({ ok: true }));
+  const kit: Kit = {
+    db, now, storage: opts.storage ?? new MemoryStorage(), mailer: opts.mailer ?? outboxMailer(db),
+    publicUrl: opts.publicUrl ?? 'http://localhost:5173', maxUploadBytes: opts.maxUploadBytes ?? 25 * 1024 * 1024,
+    authenticate, loadCtx, clanRequest, visiblePerson, audit, VISIBLE, visParams, personDto,
+  };
+  app.decorate('fhKit', kit); // for background jobs (reminders) running in-process or via the jobs CLI
+  await registerClaims(app, kit);
+  await registerInvitations(app, kit);
+  await registerMemorials(app, kit);
+  await registerGraves(app, kit);
+  await registerMedia(app, kit);
+  await registerNotes(app, kit);
+  await registerExport(app, kit);
+
+  app.get('/healthz', async () => {
+    await db.query('SELECT 1');
+    return { ok: true };
+  });
   return app;
 }
+
 
 

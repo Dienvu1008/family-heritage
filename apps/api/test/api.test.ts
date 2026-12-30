@@ -5,7 +5,7 @@ let h: Harness;
 beforeAll(async () => { h = await harness(); });
 afterAll(async () => { await h?.close(); });
 
-async function mkClan(token: string, name = 'H? Nguy?n') {
+async function mkClan(token: string, name = 'Họ Nguyễn') {
   const r = await h.call(token, 'POST', '/clans', { name });
   expect(r.status).toBe(201);
   return r.json.id as string;
@@ -54,8 +54,8 @@ describe('authentication', () => {
 describe('tenant isolation (clans)', () => {
   it('non-members get 404 for every clan resource, and cannot reach persons by id from another clan URL', async () => {
     const a = await h.user('iso_a'), b = await h.user('iso_b');
-    const clanA = await mkClan(a.token), clanB = await mkClan(b.token, 'H? Tr?n');
-    const personA = await mkPerson(a.token, clanA, 'Nguy?n Van A');
+    const clanA = await mkClan(a.token), clanB = await mkClan(b.token, 'Họ Trần');
+    const personA = await mkPerson(a.token, clanA, 'Nguyễn Văn A');
     for (const path of ['', '/persons', '/branches', '/grants', '/audit', `/persons/${personA}`]) {
       expect((await h.call(b.token, 'GET', `/clans/${clanA}${path}`)).status, path).toBe(404);
     }
