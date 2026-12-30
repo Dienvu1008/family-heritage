@@ -5,7 +5,11 @@
  *
  * Decompression-bomb protection: images above MAX_PIXELS are rejected before decoding.
  */
-import sharp, { type Metadata } from 'sharp';
+import type { Metadata, Sharp, SharpOptions } from 'sharp';
+
+// Loaded on first use: the native module is large and most requests never touch images.
+let sharpMod: ((input?: Buffer, opts?: SharpOptions) => Sharp) | null = null;
+const loadSharp = async () => (sharpMod ??= (await import('sharp')).default as any);
 
 export const MAX_PIXELS = 100_000_000; // ~10000 x 10000
 const DISPLAY_MAX = 2560;
@@ -22,6 +26,7 @@ export const DERIVABLE = new Set(['image/jpeg', 'image/png', 'image/webp', 'imag
 
 export async function makeDerivatives(input: Buffer, mime: string): Promise<Derivatives | null> {
   if (!DERIVABLE.has(mime)) return null;
+  const sharp = await loadSharp();
   let meta: Metadata;
   try { meta = await sharp(input, { limitInputPixels: MAX_PIXELS }).metadata(); }
   catch { throw new ImageRejectedError('image could not be decoded'); }

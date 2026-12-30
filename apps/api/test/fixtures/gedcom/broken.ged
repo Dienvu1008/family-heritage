@@ -1,0 +1,58 @@
+0 HEAD
+1 GEDC
+2 VERS 5.5
+1 CHAR UTF-8
+this line is not GEDCOM
+0 @A@ INDI
+1 NAME An /Đỗ/
+1 FAMC @FX@
+1 FAMS @FY@
+0 @B@ INDI
+1 NAME Bình /Đỗ/
+1 BIRT
+2 DATE @#DJULIAN@ 1 JAN 1700
+1 FAMC @FY@
+1 FAMS @FX@
+0 @C@ INDI
+1 NAME Chi /Đỗ/
+1 FAMC @FZ@
+0 @D@ INDI
+1 SEX M
+3 DATE level jump
+0 @E@ INDI
+1 NAME Trùng /Vũ/
+1 BIRT
+2 DATE 1900
+0 @E2@ INDI
+1 NAME Trung /Vu/
+1 BIRT
+2 DATE 1900
+0 @P1@ INDI
+1 NAME Cha Một /Lý/
+0 @P2@ INDI
+1 NAME Mẹ Một /Lý/
+0 @P3@ INDI
+1 NAME Cha Hai /Lý/
+0 @P4@ INDI
+1 NAME Mẹ Hai /Lý/
+0 @FX@ FAM
+1 HUSB @B@
+1 CHIL @A@
+0 @FY@ FAM
+1 HUSB @A@
+1 CHIL @B@
+1 CHIL @GHOST@
+0 @FZ@ FAM
+1 HUSB @P1@
+1 WIFE @P2@
+1 CHIL @C@
+0 @FW@ FAM
+1 HUSB @P3@
+1 WIFE @P4@
+1 CHIL @C@
+0 @FS@ FAM
+1 HUSB @C@
+1 CHIL @C@
+0 @FN@ FAM
+1 CHIL @E@
+0 TRLR

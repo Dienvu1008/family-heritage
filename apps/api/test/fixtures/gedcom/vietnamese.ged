@@ -1,0 +1,75 @@
+0 HEAD
+1 SOUR GIA_PHA_TEST
+1 GEDC
+2 VERS 5.5.1
+2 FORM LINEAGE-LINKED
+1 CHAR UTF-8
+0 @S1@ SOUR
+1 TITL Gia phả họ Nguyễn chép tay năm 1950
+0 @I1@ INDI
+1 NAME Văn Tổ /Nguyễn/
+1 SEX M
+1 BIRT
+2 DATE ABT 1880
+2 PLAC Làng Đông Ngạc, Hà Nội
+1 DEAT
+2 DATE 3 FEB 1945
+1 OCCU Thầy đồ
+1 SOUR @S1@
+1 NOTE Cụ dạy chữ Nho ở đình làng
+2 CONT và làm thuốc nam.
+1 FAMS @F1@
+1 FAMS @F2@
+0 @I2@ INDI
+1 NAME Thị Bà /Trần/
+1 SEX F
+1 DEAT
+2 DATE 1930
+1 FAMS @F1@
+0 @I3@ INDI
+1 NAME Thị Hai /Lê/
+1 SEX F
+1 FAMS @F2@
+0 @I4@ INDI
+1 NAME Văn Cả /Nguyễn/
+1 SEX M
+1 BIRT
+2 DATE 12 MAR 1912
+2 SOUR @S1@
+1 FAMC @F1@
+1 FAMS @F3@
+0 @I5@ INDI
+1 NAME Văn Nuôi /Nguyễn/
+1 SEX M
+1 FAMC @F2@
+2 PEDI adopted
+0 @I6@ INDI
+1 NAME Thị Dâu /Phạm/
+1 SEX F
+1 FAMS @F3@
+0 @I7@ INDI
+1 NAME Văn Cháu /Nguyễn/
+1 SEX M
+1 BIRT
+2 DATE 1950
+1 FAMC @F3@
+0 @I8@ INDI
+1 NAME Mồ Côi /Hoàng/
+1 SEX U
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 CHIL @I4@
+1 MARR
+2 DATE 1905
+0 @F2@ FAM
+1 HUSB @I1@
+1 WIFE @I3@
+1 CHIL @I5@
+1 MARR
+2 DATE 1932
+0 @F3@ FAM
+1 HUSB @I4@
+1 WIFE @I6@
+1 CHIL @I7@
+0 TRLR

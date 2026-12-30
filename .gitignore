@@ -60,3 +60,8 @@ p3.flag
 p3b.log
 p3b.flag
 fix-vm.cjs
+fix-imp.cjs
+fix-off.cjs
+ged.log
+ged.flag
+fix-lazy.cjs

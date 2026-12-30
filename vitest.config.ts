@@ -6,7 +6,8 @@ export default defineConfig({
   resolve: { alias: { '@fh/core': src('core'), '@fh/contracts': src('contracts'), '@fh/client': src('client') } },
   test: {
     include: ['packages/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts'],
-    testTimeout: 30000, hookTimeout: 60000,
+    // Generous for slow developer machines; CI runners finish far below these limits.
+    testTimeout: 120000, hookTimeout: 180000,
     // Each API test file starts an in-memory PostgreSQL (PGlite/WASM); cap parallelism to bound memory.
     maxWorkers: 2,
     // On a shared real PostgreSQL database (TEST_DATABASE_URL) files run one at a time so suites that

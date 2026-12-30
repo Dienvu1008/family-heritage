@@ -126,6 +126,11 @@ export const MESSAGES: Record<string, string> = {
   storage_quota_exceeded: 'Dòng họ đã dùng hết dung lượng lưu trữ. Hãy liên hệ quản trị viên.',
   deletion_blocked: 'Chưa thể xoá tài khoản. Xem các việc cần làm trước bên dưới.',
   deletion_already_requested: 'Bạn đã gửi yêu cầu xoá tài khoản.',
+  gedcom_unsupported_encoding: 'Tệp dùng bảng mã không hỗ trợ (ANSEL). Hãy xuất lại tệp GEDCOM dạng UTF-8.',
+  gedcom_not_gedcom: 'Đây không phải tệp GEDCOM hợp lệ.',
+  gedcom_too_large: 'Tệp quá lớn (tối đa 50.000 người).',
+  invalid_merge_target: 'Không thể gộp vào người đã chọn.',
+  snapshot_too_large: 'Chi này quá lớn để tải về. Hãy chọn một chi nhỏ hơn.',
   internal_error: 'Đã có lỗi hệ thống. Vui lòng thử lại.',
 };
 
