@@ -4,13 +4,39 @@
  *   node apps/api/dist/jobs.js mail        # every minute; needs SMTP_URL and MAIL_FROM
  *   node apps/api/dist/jobs.js migrate
  */
-import { start } from './config.js';
+import { configSummary, openDb, readConfig, start } from './config.js';
 import { runMemorialReminders } from './routes/memorials.js';
 import { deliverOutbox, smtpTransport } from './mail.js';
 import { processDeletionRequests, purgeDeletedMedia, verifyMedia } from './lifecycle.js';
+import { LocalStorage } from './storage.js';
+import { s3Storage } from './storage-s3.js';
 import type { Kit } from './kit.js';
 
 const job = process.argv[2];
+
+if (job === 'check-config') {
+  // Validates the environment and probes the database and storage WITHOUT applying migrations.
+  // Prints no secrets. Exit code 1 if anything is wrong.
+  let ok = true;
+  const report = (name: string, good: boolean, detail: string) => { console.log(`${good ? 'OK  ' : 'FAIL'} ${name}: ${detail}`); if (!good) ok = false; };
+  let cfg: ReturnType<typeof readConfig> | undefined;
+  try { cfg = readConfig(); report('environment', true, JSON.stringify(configSummary(cfg))); } catch (e) { report('environment', false, (e as Error).message); }
+  if (cfg) {
+    try {
+      const db = await openDb(cfg);
+      try { await db.query('SELECT 1'); report('database', true, cfg.databaseUrl ? 'PostgreSQL reachable' : 'embedded PGlite (development only)'); }
+      finally { await db.close(); }
+    } catch (e) { report('database', false, (e as Error).message); }
+    try {
+      const storage = cfg.storage === 's3' ? await s3Storage(cfg.s3!) : new LocalStorage(cfg.uploadDir);
+      await storage.health();
+      report('storage', true, cfg.storage === 's3' ? `S3 bucket ${cfg.s3!.bucket} reachable` : `local directory ${cfg.uploadDir} writable`);
+    } catch (e) { report('storage', false, (e as Error).message); }
+    report('mail', true, process.env.SMTP_URL && process.env.MAIL_FROM ? 'SMTP_URL and MAIL_FROM set' : 'not configured: emails stay queued in outbox (warning)');
+  }
+  process.exit(ok ? 0 : 1);
+}
+
 const { app, db } = await start();
 try {
   if (job === 'reminders') {
@@ -65,7 +91,7 @@ try {
   } else if (job === 'migrate') {
     console.log('Migrations are up to date.');
   } else {
-    console.error('Usage: jobs.js <reminders|mail|deletions|purge-media|verify-media|legal-hold|mfa-reset|migrate>');
+    console.error('Usage: jobs.js <check-config|reminders|mail|deletions|purge-media|verify-media|legal-hold|mfa-reset|migrate>');
     process.exitCode = 2;
   }
 } finally {

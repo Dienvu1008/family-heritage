@@ -115,7 +115,7 @@ function ClaimForm({ person, onDone }: { person: any; onDone: () => void }) {
           </select></F></div>
       </div>
       {DATE_FIELDS.has(field) ? <DateInput value={date} onChange={setDate} />
-        : field === 'SEX' ? <select value={sex} onChange={e => setSex(e.target.value)}>{Object.entries(SEX_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        : field === 'SEX' ? <F label={<>Giới tính</>}><select value={sex} onChange={e => setSex(e.target.value)}>{Object.entries(SEX_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></F>
         : field === 'GENERATION_NUMBER' || field === 'ORDER_AMONG_SIBLINGS' ? <><F label={<>Số</>}><input inputMode="numeric" required value={num} onChange={e => setNum(e.target.value)} /></F></>
         : <F label="Nội dung">{field === 'BIOGRAPHY' ? <textarea required value={text} onChange={e => setText(e.target.value)} /> : <input required value={text} onChange={e => setText(e.target.value)} />}</F>}
       <F label={<>Nguồn</>}>
@@ -126,7 +126,7 @@ function ClaimForm({ person, onDone }: { person: any; onDone: () => void }) {
       </select></F>
       {sourceId === 'new' && (
         <div className="grid2">
-          <select value={newSource.kind} onChange={e => setNewSource({ ...newSource, kind: e.target.value })}>
+          <select aria-label="Loại nguồn" value={newSource.kind} onChange={e => setNewSource({ ...newSource, kind: e.target.value })}>
             {Object.entries(SOURCE_KIND_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
           <input placeholder="Tên nguồn, ví dụ: Gia phả chép tay năm 1950" required value={newSource.title} onChange={e => setNewSource({ ...newSource, title: e.target.value })} />
@@ -223,8 +223,9 @@ function Memorial({ person }: { person: any }) {
               Tính từ ngày mất chính thức</button>
           </div>
           <form className="row" style={{ marginTop: '.5rem' }} onSubmit={async e => { e.preventDefault(); await a.run(async () => { await put(`/clans/${clanId}/persons/${person.id}/memorial`, { source: 'MANUAL', ...manual }); m.reload(); }); }}>
-            <span>Hoặc nhập: ngày</span><input style={{ width: '5rem' }} inputMode="numeric" value={manual.lunarDay} onChange={e => setManual({ ...manual, lunarDay: Number(e.target.value) })} />
-            <span>tháng</span><input style={{ width: '5rem' }} inputMode="numeric" value={manual.lunarMonth} onChange={e => setManual({ ...manual, lunarMonth: Number(e.target.value) })} />
+            <span>Hoặc nhập:</span>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '.3rem', fontWeight: 400 }}>ngày giỗ (âm)<input style={{ width: '5rem' }} inputMode="numeric" value={manual.lunarDay} onChange={e => setManual({ ...manual, lunarDay: Number(e.target.value) })} /></label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '.3rem', fontWeight: 400 }}>tháng giỗ (âm)<input style={{ width: '5rem' }} inputMode="numeric" value={manual.lunarMonth} onChange={e => setManual({ ...manual, lunarMonth: Number(e.target.value) })} /></label>
             <label style={{ display: 'flex', alignItems: 'center', fontWeight: 400 }}><input type="checkbox" checked={manual.lunarLeap} onChange={e => setManual({ ...manual, lunarLeap: e.target.checked })} />nhuận</label>
             <button className="secondary" disabled={a.busy}>Lưu</button>
           </form>

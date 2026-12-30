@@ -154,8 +154,10 @@ test('offline viewing: a downloaded branch opens without network and is wiped on
   await page.getByRole('dialog').getByRole('button', { name: 'Tải về' }).click();
   await expect(page.getByRole('link', { name: 'Mở bản tải về' })).toBeVisible();
 
+  // Cold start while offline: the service worker must serve the precached shell and bundles.
+  await page.waitForFunction(() => !!navigator.serviceWorker?.controller, undefined, { timeout: 30_000 });
   await context.setOffline(true);
-  await page.evaluate(() => { location.hash = '#/offline'; });
+  await page.goto('/#/offline');
   await page.getByRole('link', { name: /Họ Ngoại Tuyến E2E/ }).click();
   await page.getByRole('button', { name: 'Cụ Tổ Ngoại Tuyến' }).click();
   await expect(page.getByRole('heading', { name: 'Cụ Tổ Ngoại Tuyến' })).toBeVisible();
@@ -168,7 +170,7 @@ test('offline viewing: a downloaded branch opens without network and is wiped on
   expect(plain).not.toContain('Ngoại Tuyến');
 
   await context.setOffline(false);
-  await page.evaluate(() => { location.hash = '#/'; });
+  await page.goto('/');
   await page.getByRole('button', { name: 'Đăng xuất' }).click();
   await expect(page.getByRole('heading', { name: 'Đăng nhập' })).toBeVisible(); // logout (and cache wipe) finished
   await page.evaluate(() => { location.hash = '#/offline'; });

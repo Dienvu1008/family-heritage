@@ -1,12 +1,18 @@
 name: release
-# Runs only for version tags: builds the container image and a tarball, attaches them to a GitHub release.
+# Runs only for version tags: builds the native clients, the container image and a server tarball,
+# smoke-tests them, and attaches everything to a GitHub release (pre-release for tags with a suffix).
 on:
   push: { tags: ["v*.*.*"] }
-permissions: { contents: write, packages: write }
+permissions: { contents: read }
 jobs:
+  clients:
+    uses: ./.github/workflows/clients.yml
+
   release:
+    needs: clients
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions: { contents: write, packages: write }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -15,19 +21,31 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - name: Package tarball
+      - name: Package server tarball
         run: |
           mkdir -p out
           tar -czf out/family-heritage-${GITHUB_REF_NAME}.tar.gz package.json package-lock.json \
             packages/core/package.json packages/core/dist packages/contracts/package.json packages/contracts/dist \
             packages/client/package.json packages/client/dist apps/api/package.json apps/api/dist apps/api/migrations apps/web/dist
-          sha256sum out/*.tar.gz > out/SHA256SUMS
+      - uses: actions/download-artifact@v8
+        with: { path: clients }
+      - name: Collect client builds (ASCII file names)
+        run: |
+          set -e
+          T="$GITHUB_REF_NAME"
+          one() { f=$(find "$1" -name "$2" | head -n 1); [ -n "$f" ] || { echo "missing $2 in $1"; exit 1; }; cp "$f" "$3"; }
+          one clients/android-apk '*.apk' "out/family-heritage-$T-android-test-signed.apk"
+          one clients/desktop-Windows '*-setup.exe' "out/family-heritage-$T-windows-x64-setup.exe"
+          one clients/desktop-Linux '*.deb' "out/family-heritage-$T-linux-amd64.deb"
+          one clients/desktop-Linux '*.AppImage' "out/family-heritage-$T-linux-x86_64.AppImage"
+          (cd out && sha256sum * > SHA256SUMS)
+          ls -l out
       - name: Image name (registry names must be lower-case)
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           load: true
