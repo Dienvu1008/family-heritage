@@ -11,7 +11,7 @@ const sessionStore: KeyValueStore = {
   remove: async k => sessionStorage.removeItem(k),
 };
 
-const ACCEPT: Record<FileKind, string> = { image: 'image/*', audio: 'audio/*', video: 'video/*', document: 'application/pdf' };
+const ACCEPT: Record<FileKind, string> = { image: 'image/*', audio: 'audio/*', video: 'video/*', document: 'application/pdf', genealogy: '.ged,.gedcom,text/plain' };
 
 export const platform: Platform = {
   kind: 'web',

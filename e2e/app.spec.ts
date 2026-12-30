@@ -136,3 +136,40 @@ test('grave location is approximate for viewers and exact for editors', async ({
   await expect(page.getByText('Nghĩa trang làng').first()).toBeVisible();
   await expect(page.getByRole('link', { name: 'Chỉ đường' })).toBeVisible(); // exact for the admin
 });
+
+test('offline viewing: a downloaded branch opens without network and is wiped on logout', async ({ browser }) => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const u = { name: 'Người Đi Thăm Mộ', email: `offline.${run}@example.test`, password: 'correct horse battery' };
+  await page.goto('/');
+  await register(page, u);
+  await page.getByLabel('Tên dòng họ').fill('Họ Ngoại Tuyến E2E');
+  await page.getByRole('button', { name: 'Tạo', exact: true }).click();
+  await page.getByLabel('Họ và tên').fill('Cụ Tổ Ngoại Tuyến');
+  await page.getByRole('button', { name: 'Thêm', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Cụ Tổ Ngoại Tuyến' })).toBeVisible();
+  await page.getByRole('link', { name: 'Thành viên' }).click();
+  await page.getByRole('button', { name: 'Tải về', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('72 giờ');
+  await page.getByRole('dialog').getByRole('button', { name: 'Tải về' }).click();
+  await expect(page.getByRole('link', { name: 'Mở bản tải về' })).toBeVisible();
+
+  await context.setOffline(true);
+  await page.evaluate(() => { location.hash = '#/offline'; });
+  await page.getByRole('link', { name: /Họ Ngoại Tuyến E2E/ }).click();
+  await page.getByRole('button', { name: 'Cụ Tổ Ngoại Tuyến' }).click();
+  await expect(page.getByRole('heading', { name: 'Cụ Tổ Ngoại Tuyến' })).toBeVisible();
+  // stored encrypted: the name is not in IndexedDB as plain text
+  const plain = await page.evaluate(async () => {
+    const db: IDBDatabase = await new Promise((res, rej) => { const r = indexedDB.open('fh-offline'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const all: any[] = await new Promise(res => { const q = db.transaction('kv').objectStore('kv').getAll(); q.onsuccess = () => res(q.result); });
+    return JSON.stringify(all.map(v => (v && v.ct ? Array.from(new Uint8Array(v.ct)).length : 0)));
+  });
+  expect(plain).not.toContain('Ngoại Tuyến');
+
+  await context.setOffline(false);
+  await page.evaluate(() => { location.hash = '#/'; });
+  await page.getByRole('button', { name: 'Đăng xuất' }).click();
+  await page.evaluate(() => { location.hash = '#/offline'; });
+  await expect(page.getByText('Chưa có bản tải về.')).toBeVisible();
+});

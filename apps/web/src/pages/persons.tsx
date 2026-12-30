@@ -6,6 +6,7 @@ import { go, href } from '../router';
 import { Badge, Confirm, DateInput, Empty, ErrorBox, useAction, useLoad, F } from '../ui';
 import { useClan } from './clan';
 import { GraveList, PersonMedia, PersonNotes } from './heritage';
+import { OfflineDownload } from './offline';
 
 export function BranchSelect({ value, onChange, action, allowClan = true, id }: {
   value: string | null; onChange: (v: string | null) => void; action: string; allowClan?: boolean; id?: string;
@@ -20,7 +21,7 @@ export function BranchSelect({ value, onChange, action, allowClan = true, id }: 
 }
 
 export function PersonList() {
-  const { base, clanId, can, branchName } = useClan();
+  const { base, clanId, can, branchName, branches } = useClan();
   const [q, setQ] = useState('');
   const list = useLoad(() => get<any[]>(`/clans/${clanId}/persons?q=${encodeURIComponent(q)}`), [clanId, q]);
   const [f, setF] = useState({ fullName: '', sex: 'UNKNOWN', branchId: null as string | null, state: 'SHARED' });
@@ -68,6 +69,7 @@ export function PersonList() {
           <button style={{ marginTop: '.8rem' }} disabled={a.busy}>Thêm</button>
         </form>
       </div>
+      <OfflineDownload clanId={clanId} branches={branches} />
     </>
   );
 }

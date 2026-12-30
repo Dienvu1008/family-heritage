@@ -6,6 +6,7 @@ import { ClanList } from './pages/clans';
 import { ClanShell } from './pages/clan';
 import { Invite } from './pages/invite';
 import { Account } from './pages/account';
+import { OfflineList, OfflineView, offline } from './pages/offline';
 
 export interface Me { id: string; email: string; displayName: string; emailVerified: boolean; mfaEnabled: boolean }
 const MeCtx = createContext<{ me: Me | null; refresh: () => Promise<void> }>({ me: null, refresh: async () => undefined });
@@ -16,9 +17,13 @@ export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const refresh = async () => { try { setMe(await get<Me>('/me')); } catch { setMe(null); } };
   useEffect(() => { void refresh(); }, []);
+  // When online and signed in, drop offline snapshots the server no longer authorises.
+  useEffect(() => { if (me) void offline.revalidate().catch(() => undefined); }, [me]);
 
-  if (me === undefined) return <main><p>Đang tải…</p></main>;
   const [first, second] = route;
+  // The offline viewer works without network or sign-in.
+  if (first === 'offline') return second ? <OfflineView leaseId={second} /> : <OfflineList />;
+  if (me === undefined) return <main><p>Đang tải…</p></main>;
 
   // Public routes
   let page: ReactElement;
@@ -36,7 +41,7 @@ export function App() {
         <a href={href('/')}>🏮 Gia Phả</a>
         <span className="spacer" />
         {me && <a href={href('/account')} style={{ fontSize: '1rem' }}>{me.displayName}</a>}
-        {me && <button onClick={async () => { await post('/auth/logout'); setMe(null); go('/'); }}>Đăng xuất</button>}
+        {me && <button onClick={async () => { await offline.clearAll(); await post('/auth/logout').catch(() => undefined); setMe(null); go('/'); }}>Đăng xuất</button>}
       </header>
       {me && !me.emailVerified && first !== 'verify' && <VerifyBanner />}
       {page}
