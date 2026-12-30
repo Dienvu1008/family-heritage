@@ -36,18 +36,17 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - run: npm ci
-      - name: Start MinIO (S3-compatible test server)
+      - name: Start S3Mock (S3-compatible test server, Apache-2.0)
         run: |
-          docker run -d --name minio -p 9000:9000 -e MINIO_ROOT_USER=fhtest -e MINIO_ROOT_PASSWORD=fhtest-secret-0001 \
-            minio/minio:RELEASE.2025-04-22T22-12-26Z server /data
-          for i in $(seq 1 30); do curl -fs http://localhost:9000/minio/health/live && break; sleep 1; done
-          node -e "const {S3Client,CreateBucketCommand}=require('@aws-sdk/client-s3');new S3Client({region:'us-east-1',endpoint:'http://localhost:9000',forcePathStyle:true,credentials:{accessKeyId:'fhtest',secretAccessKey:'fhtest-secret-0001'}}).send(new CreateBucketCommand({Bucket:'fh-test'})).then(()=>console.log('bucket created'))"
-      - name: Integration tests (PostgreSQL 17, MinIO)
+          docker run -d --name s3mock -p 9090:9090 adobe/s3mock:5.2.3
+          for i in $(seq 1 60); do curl -fs http://localhost:9090/ >/dev/null && break; sleep 1; done
+          node -e "const {S3Client,CreateBucketCommand}=require('@aws-sdk/client-s3');new S3Client({region:'us-east-1',endpoint:'http://localhost:9090',forcePathStyle:true,credentials:{accessKeyId:'fhtest',secretAccessKey:'fhtest-secret-0001'}}).send(new CreateBucketCommand({Bucket:'fh-test'})).then(()=>console.log('bucket created'))"
+      - name: Integration tests (PostgreSQL 17, S3Mock)
         run: npx vitest run apps/api
         env:
           TEST_DATABASE_URL: "postgres://postgres:postgres@localhost:5432/fh_test"
-          # Throwaway credentials of the ephemeral test container above (not a secret).
-          S3_TEST_ENDPOINT: "http://localhost:9000"
+          # Throwaway credentials for the ephemeral test container above (not a secret).
+          S3_TEST_ENDPOINT: "http://localhost:9090"
           S3_TEST_BUCKET: fh-test
           S3_TEST_ACCESS_KEY: fhtest
           S3_TEST_SECRET_KEY: fhtest-secret-0001

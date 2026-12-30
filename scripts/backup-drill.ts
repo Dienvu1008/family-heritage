@@ -99,7 +99,7 @@ const media = await verifyMedia(restored, new LocalStorage(restoredUploads));
 if (media.checked < 1 || media.missing.length || media.corrupt.length) throw new Error('media verification failed ' + JSON.stringify(media));
 const app2 = await buildApp({ db: restored, storage: new LocalStorage(restoredUploads) });
 const login = await app2.inject({ method: 'POST', url: '/auth/login', payload: { email, password: 'drill password 123', session: 'bearer' } });
-if (login.statusCode !== 200) throw new Error('login failed on restored database');
+if (login.statusCode !== 200) throw new Error(`login failed on restored database: ${login.statusCode} ${login.body}`);
 const token = JSON.parse(login.body).token;
 const facts = JSON.parse((await app2.inject({ method: 'GET', url: `/clans/${clan.id}/persons/${p.id}/facts`, headers: { authorization: `Bearer ${token}` } })).body);
 if (facts.DEATH_DATE?.official?.value?.date?.day !== 15) throw new Error('official fact missing after restore');
