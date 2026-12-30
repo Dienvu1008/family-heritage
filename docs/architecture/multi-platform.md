@@ -1,13 +1,18 @@
 # Multi-platform architecture and compatibility assessment
 
+> **Current state (Dec 2026):** the Expo mobile app (`apps/mobile`, [docs](../platforms/mobile.md)) and the
+> Tauri desktop shell (`apps/desktop`, [docs](../platforms/desktop.md), [ADR 0010](../decisions/0010-desktop-shell.md))
+> exist. The desktop app loads the server-hosted web app (cookie mode) instead of bundling the UI.
+> Feature coverage per OS: [parity matrix](../platforms/parity.md). The assessment below is the original plan.
+
 Goal: web today; Android, iOS, Windows and macOS later, **without rewriting the backend or duplicating business rules**. TypeScript stays the primary language. UI code reuse across platforms is not a goal; reuse of domain rules, contracts, validation and security behaviour is.
 
 ## Layers
 
 ```
                 ┌──────────────────────── clients (one per platform, own UI) ───────────────────────┐
-                │ apps/web (React + Vite, PWA)   future: apps/mobile (Expo)   future: apps/desktop   │
-                │   platform.ts (browser)          platform adapter (Expo)      platform adapter      │
+                │ apps/web (React + Vite, PWA)   apps/mobile (Expo)          apps/desktop (Tauri)     │
+                │   platform.ts (browser)          src/logic.ts (Expo)         shell around apps/web  │
                 └───────────────┬───────────────────────────────┬───────────────────────────────────┘
                                 │ uses                          │
                 ┌───────────────▼───────────────────────────────▼───────────────────────────────────┐
@@ -61,7 +66,7 @@ Both modes already exist in the API and are covered by tests. Invitation and res
 | Contacts (pick one) | Contact Picker API (Chrome Android only) | `expo-contacts` (`presentContactPickerAsync`) | not available → manual entry | not available |
 | Notifications | email reminders (server) | email + `expo-notifications` local schedule | `@tauri-apps/plugin-notification` | `Notification` |
 | Maps | Leaflet + OSM tiles | `react-native-maps` or a WebView with Leaflet | Leaflet in web view | Leaflet |
-| Tree drawing | SVG from `layoutTree()` | `react-native-svg` from the same `layoutTree()` | SVG | SVG |
+| Tree drawing | SVG from `layoutTree()` | native Views from the same `layoutTree()` (react-native-svg dropped: high-severity advisories in its CSS parser) | SVG | SVG |
 | QR codes | `qrcode` (pure JS) | `react-native-qrcode-svg`, or `qrcode` → SVG | `qrcode` | `qrcode` |
 | Offline shell | service worker | app bundle | app bundle | app bundle |
 | Text / i18n | `@fh/client` (vi) | same | same | same |

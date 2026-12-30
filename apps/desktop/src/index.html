@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gia Phả — Chọn máy chủ</title>
+  <link rel="stylesheet" href="setup.css" />
+</head>
+<body>
+  <main>
+    <h1>Gia Phả</h1>
+    <p>Nhập địa chỉ máy chủ gia phả của dòng họ bạn (ví dụ <code>https://giapha.example.vn</code>).
+      Ứng dụng sẽ mở trang của máy chủ này; mọi dữ liệu vẫn nằm trên máy chủ.</p>
+    <form id="f">
+      <label for="url">Địa chỉ máy chủ</label>
+      <input id="url" name="url" type="url" inputmode="url" autocomplete="url" required placeholder="https://" />
+      <p id="err" role="alert" hidden></p>
+      <button id="go" type="submit">Kết nối</button>
+    </form>
+    <p class="hint">Chỉ chấp nhận địa chỉ <code>https://</code>. Địa chỉ <code>http://localhost</code> chỉ dùng khi thử nghiệm.</p>
+    <p class="hint" id="ver"></p>
+  </main>
+  <script src="setup.js"></script>
+</body>
+</html>

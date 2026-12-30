@@ -41,6 +41,27 @@ describe('API client', () => {
     expect(f.calls[0]!.init.headers['x-fh-client']).toBe('android/1.0.0');
   });
 
+  it('bearer clients persist the token after login and forget it on logout and on 401', async () => {
+    const store = memoryStore();
+    let signedOut = 0;
+    const responses = [
+      { status: 200, body: { session: 'bearer', token: 'tok-1', expiresAt: 'x' } },
+      { status: 204, body: null },
+      { status: 200, body: { session: 'bearer', token: 'tok-2', expiresAt: 'x' } },
+      { status: 401, body: { error: 'unauthenticated' } },
+    ];
+    const fetch = async () => { const r = responses.shift()!; return { status: r.status, ok: r.status < 400, headers: { get: () => 'application/json' }, json: async () => r.body, text: async () => '' }; };
+    const c = createApiClient({ baseUrl: '', fetch, auth: { kind: 'bearer', getToken: () => store.get('t'), setToken: v => (v ? store.set('t', v) : store.remove('t')), onSignedOut: () => { signedOut++; } } });
+    await c.auth.login({ email: 'a@b.vn', password: 'x' });
+    expect(await store.get('t')).toBe('tok-1');
+    await c.auth.logout();
+    expect(await store.get('t')).toBeNull();
+    await c.auth.login({ email: 'a@b.vn', password: 'x' });
+    await c.auth.me().catch(() => undefined);
+    expect(await store.get('t')).toBeNull();
+    expect(signedOut).toBe(1);
+  });
+
   it('maps errors to codes and Vietnamese messages; network failures are explicit', async () => {
     const c = createApiClient({ baseUrl: '', fetch: fakeFetch(422, { error: 'relationship_cycle' }).fetch, auth: { kind: 'cookie' } });
     const e = await c.relationships.create('c', { type: 'PARENT_CHILD', personA: 'a', personB: 'b' }).catch(x => x);

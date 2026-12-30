@@ -32,7 +32,17 @@ export type FetchLike = (url: string, init: HttpRequestInit) => Promise<HttpResp
 
 export type AuthMode =
   | { kind: 'cookie'; credentials?: 'same-origin' | 'include' }
-  | { kind: 'bearer'; getToken(): Promise<string | null> | string | null };
+  | {
+      kind: 'bearer';
+      getToken(): Promise<string | null> | string | null;
+      /**
+       * Optional persistence hook (platform secure storage). When given, the client stores the token
+       * returned by login/registration and clears it on logout or when the server answers 401.
+       */
+      setToken?(token: string | null): Promise<void> | void;
+      /** Called after the stored token was cleared because the server rejected it (show sign-in). */
+      onSignedOut?(): void;
+    };
 
 export interface ClientOptions {
   /** '' for same-origin web; e.g. 'https://giapha.example.vn' for native/desktop apps. */
@@ -70,10 +80,11 @@ export function createApiClient(opts: ClientOptions) {
     if (opts.clientId) headers['x-fh-client'] = opts.clientId;
     headers[CLIENT_API_VERSION_HEADER] = API_VERSION;
     let credentials: HttpRequestInit['credentials'] = 'omit';
+    let sentToken = false;
     if (opts.auth.kind === 'cookie') credentials = opts.auth.credentials ?? 'same-origin';
     else {
       const t = await opts.auth.getToken();
-      if (t) headers.authorization = `Bearer ${t}`;
+      if (t) { headers.authorization = `Bearer ${t}`; sentToken = true; }
     }
     let payload: unknown;
     if (extra.raw !== undefined) { headers['content-type'] = 'application/octet-stream'; payload = extra.raw; }
@@ -84,12 +95,20 @@ export function createApiClient(opts: ClientOptions) {
     } catch {
       throw new ApiError(0, 'network_error', msg('network_error'));
     }
+    if (opts.auth.kind === 'bearer' && opts.auth.setToken) {
+      // Revoked/expired session: forget the credential on the device.
+      if (res.status === 401 && sentToken) { await opts.auth.setToken(null); opts.auth.onSignedOut?.(); }
+      if (path === '/auth/logout' || path === '/auth/logout-all') await opts.auth.setToken(null);
+    }
     if (res.status === 204) return undefined as T;
     const isJson = (res.headers.get('content-type') ?? '').includes('json');
     const data: any = isJson ? await res.json() : await res.text();
     if (!res.ok) {
       const code = (isJson && data?.error) || 'internal_error';
       throw new ApiError(res.status, code, msg(code, data?.message), data?.issues);
+    }
+    if (opts.auth.kind === 'bearer' && opts.auth.setToken && typeof data?.token === 'string' && data?.session === 'bearer') {
+      await opts.auth.setToken(data.token);
     }
     return data as T;
   }
