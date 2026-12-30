@@ -40,7 +40,7 @@ jobs:
         run: npx vitest run apps/api
         env: { TEST_DATABASE_URL: "postgres://postgres:postgres@localhost:5432/fh_test" }
       - name: Backup / restore drill (pg_dump + pg_restore into a fresh database)
-        run: npx tsx scripts/backup-drill.ts
+        run: npm run backup-drill
         env:
           DRILL_SOURCE_URL: "postgres://postgres:postgres@localhost:5432/fh_test"
           DRILL_ADMIN_URL: "postgres://postgres:postgres@localhost:5432/postgres"

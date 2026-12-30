@@ -18,9 +18,9 @@
     "jobs": "node apps/api/dist/jobs.js",
     "dev:api": "tsx watch apps/api/src/main.ts",
     "dev:web": "vite apps/web",
-    "e2e": "vite build apps/web && playwright test",
-    "bench": "tsx scripts/bench.ts",
-    "backup-drill": "tsx scripts/backup-drill.ts"
+    "e2e": "tsc -b && vite build apps/web && playwright test",
+    "bench": "tsc -b && tsx scripts/bench.ts",
+    "backup-drill": "tsc -b && tsx scripts/backup-drill.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
