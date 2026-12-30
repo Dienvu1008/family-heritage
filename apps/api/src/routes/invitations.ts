@@ -148,7 +148,9 @@ export async function registerInvitations(app: FastifyInstance, kit: Kit) {
         const inviterCanEdit = authorizeWith(ctx.effective, ctx.tree, inv.created_by, 'person.edit', { clanId: inv.clan_id, branchId: p.rows[0].branch_id }).allowed;
         const taken = await q.query("SELECT 1 FROM person_links WHERE status='VERIFIED' AND (person_id=$1 OR (clan_id=$2 AND account_id=$3))", [inv.person_id, inv.clan_id, acct.id]);
         if (!taken.rows.length && SHARED_STATES.includes(p.rows[0].state)) {
-          const st = inviterCanEdit ? 'VERIFIED' : 'PENDING';
+          // Auto-verify only when the invitation was bound to the recipient's (verified) email and the
+          // inviter may edit the person; an open link can be forwarded, so it only creates a request.
+          const st = inviterCanEdit && inv.email ? 'VERIFIED' : 'PENDING';
           const l = await q.query<any>(
             `INSERT INTO person_links (clan_id, person_id, account_id, status, decided_by, decided_at) VALUES ($1,$2,$3,$4,$5,$6)
              ON CONFLICT DO NOTHING RETURNING id`,

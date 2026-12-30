@@ -143,7 +143,9 @@ export async function registerMemorials(app: FastifyInstance, kit: Kit) {
     } else {
       await db.query('DELETE FROM reminder_subscriptions WHERE account_id=$1 AND clan_id=$2', [c.acct.id, c.clanId]);
     }
-    return b;
+    // Respond with the stored state, not an echo of the request.
+    const r = await db.query<any>('SELECT days_before FROM reminder_subscriptions WHERE account_id=$1 AND clan_id=$2', [c.acct.id, c.clanId]);
+    return { enabled: !!r.rows[0], daysBefore: Number(r.rows[0]?.days_before ?? 3) };
   });
 
   app.get('/clans/:clanId/reminders', async (req) => {

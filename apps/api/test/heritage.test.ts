@@ -195,6 +195,16 @@ describe('invitations', () => {
     expect((await post(u2.token, '/invitations/accept', { token: 'x'.repeat(43) })).status).toBe(404);
   });
 
+  it('an open (forwardable) invitation link naming a person only creates a pending identity link', async () => {
+    const s = await setup('inv5');
+    const p = await s.person(s.admin.token, 'Người được mời');
+    const open = await post(s.admin.token, `/clans/${s.clan}/invitations`, { role: 'VIEWER', personId: p });
+    const acc = await post(s.outsider.token, '/invitations/accept', { token: open.json.token });
+    expect(acc.status).toBe(200);
+    const links = (await get(s.admin.token, `/clans/${s.clan}/person-links`)).json;
+    expect(links.find((l: any) => l.personId === p).status).toBe('PENDING');
+  });
+
   it('accepting while already holding a stronger grant does not create a duplicate grant', async () => {
     const s = await setup('inv3');
     await s.grant(s.member.email, 'EDITOR');
