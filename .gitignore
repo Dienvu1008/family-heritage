@@ -70,3 +70,4 @@ checks.log
 fix-ci2.cjs
 scan-tx.cjs
 scan-tx.log
+fix-map.cjs

@@ -74,8 +74,8 @@ export function parseGedDate(raw: string): HistoricalDate | null {
 export function parseGedcom(buf: Buffer): GedFile {
   const { text, encoding } = decode(buf);
   if (!/^\s*0 HEAD/.test(text.replace(/^\uFEFF/, ''))) throw new GedcomError('not_gedcom', 'File does not start with a GEDCOM header (0 HEAD)');
-  // Prototype-free map: tag names come from the file.
-  const out: GedFile = { version: null, encoding, persons: [], families: [], issues: [], ignoredTags: Object.create(null) };
+  const out: GedFile = { version: null, encoding, persons: [], families: [], issues: [], ignoredTags: {} };
+  const ignored = new Map<string, number>(); // tag names come from the file: never used as object keys while parsing
   const sources = new Map<string, string>();
   const pendingSourceRefs: Array<{ person: GedPerson; xref: string }> = [];
   let rec: { kind: 'HEAD' | 'INDI' | 'FAM' | 'SOUR' | 'OTHER'; obj?: any } = { kind: 'OTHER' };
@@ -147,7 +147,7 @@ export function parseGedcom(buf: Buffer): GedFile {
           if (value.startsWith('@')) pendingSourceRefs.push({ person: p, xref: value.trim() });
           else if (value.trim()) p.sources.push(value.trim().slice(0, 300));
         } else if (tag === 'FAMC') p.famc.push({ fam: value.trim(), pedi: null });
-        else if (!['FAMS', 'CHAN', 'RIN', 'UID', '_UID', 'OBJE', 'REFN', 'RESN'].includes(tag)) out.ignoredTags[tag] = (out.ignoredTags[tag] ?? 0) + 1;
+        else if (!['FAMS', 'CHAN', 'RIN', 'UID', '_UID', 'OBJE', 'REFN', 'RESN'].includes(tag)) ignored.set(tag, (ignored.get(tag) ?? 0) + 1);
       } else if (level === 2) {
         const ev = path[1] === 'BIRT' ? p.birth : path[1] === 'DEAT' ? p.death : null;
         if (ev && tag === 'DATE') {
@@ -177,6 +177,7 @@ export function parseGedcom(buf: Buffer): GedFile {
     if (t === undefined) { lineNo = r.person.line; issue('warning', 'unknown_source', `Source ${r.xref} not found`); }
     else if (t && !r.person.sources.includes(t)) r.person.sources.push(t);
   }
+  out.ignoredTags = Object.fromEntries(ignored);
   const ids = new Set(out.persons.map(p => p.xref));
   for (const p of out.persons) {
     if (!p.fullName) { lineNo = p.line; issue('warning', 'missing_name', `${p.xref} has no name; imported as "(không rõ tên)"`); p.fullName = '(không rõ tên)'; }
