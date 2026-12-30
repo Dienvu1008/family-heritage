@@ -1,0 +1,415 @@
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
+import { z, ZodError } from 'zod';
+import {
+  authorizeWith, authorizeDelegation, authorizeRevocation, effectiveGrants, mapBranchTree, ROLES,
+  type Action, type BranchTree, type Grant, type Role, type Scope,
+} from '@fh/core';
+import type { Db, Queryable } from './db.js';
+import { hashPassword, hashToken, newToken, verifyPassword } from './security.js';
+
+export class HttpError extends Error {
+  constructor(public status: number, public code: string, message?: string) { super(message ?? code); }
+}
+
+export interface AppOptions { db: Db; authRateLimit?: { max: number; timeWindow: string }; now?: () => Date }
+
+const SESSION_DAYS = 30;
+/** States visible to branch-authorised readers. Everything else is owner-only. */
+const SHARED_STATES = ['SHARED', 'PROPOSED', 'APPROVED', 'OFFICIAL'];
+
+interface Ctx { grants: Grant[]; tree: BranchTree; branchIds: string[]; effective: Grant[] }
+
+const email = z.email().transform(s => s.trim().toLowerCase());
+const password = z.string().min(10).max(200);
+const uuid = z.uuid();
+
+export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
+  const { db } = opts;
+  const now = opts.now ?? (() => new Date());
+  const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
+  await app.register(helmet);
+  await app.register(rateLimit, { global: false });
+  const authLimit = { config: { rateLimit: opts.authRateLimit ?? { max: 10, timeWindow: '1 minute' } } };
+
+  app.setErrorHandler((err, _req, reply) => {
+    if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message });
+    if (err instanceof ZodError) return reply.status(400).send({ error: 'validation_failed', issues: err.issues.map(i => ({ path: i.path, message: i.message })) });
+    if ((err as any).statusCode === 429) return reply.status(429).send({ error: 'rate_limited' });
+    if ((err as any).statusCode && (err as any).statusCode < 500) return reply.status((err as any).statusCode).send({ error: 'bad_request' });
+    app.log.error(err);
+    return reply.status(500).send({ error: 'internal_error' }); // never leak internals
+  });
+
+  // ---- authentication --------------------------------------------------------
+  const accountOf = new WeakMap<FastifyRequest, { id: string; email: string; displayName: string }>();
+  async function authenticate(req: FastifyRequest) {
+    const h = req.headers.authorization;
+    if (!h?.startsWith('Bearer ')) throw new HttpError(401, 'unauthenticated');
+    const r = await db.query<any>(
+      `SELECT a.id, a.email, a.display_name FROM sessions s JOIN accounts a ON a.id = s.account_id
+       WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2`, [hashToken(h.slice(7)), now()]);
+    const a = r.rows[0];
+    if (!a) throw new HttpError(401, 'unauthenticated');
+    const acct = { id: a.id as string, email: a.email as string, displayName: a.display_name as string };
+    accountOf.set(req, acct);
+    return acct;
+  }
+
+  async function newSession(q: Queryable, accountId: string) {
+    const token = newToken();
+    const expires = new Date(now().getTime() + SESSION_DAYS * 86400_000);
+    await q.query('INSERT INTO sessions (account_id, token_hash, expires_at) VALUES ($1,$2,$3)', [accountId, hashToken(token), expires]);
+    return { token, expiresAt: expires };
+  }
+
+  const DUMMY_HASH = await hashPassword('dummy-password-for-timing');
+
+  app.post('/auth/register', authLimit, async (req, reply) => {
+    const b = z.object({ email, password, displayName: z.string().trim().min(1).max(200) }).parse(req.body);
+    try {
+      const r = await db.tx(async q => {
+        const ins = await q.query<any>('INSERT INTO accounts (email, password_hash, display_name) VALUES ($1,$2,$3) RETURNING id',
+          [b.email, await hashPassword(b.password), b.displayName]);
+        return { id: ins.rows[0].id as string, ...(await newSession(q, ins.rows[0].id)) };
+      });
+      return reply.status(201).send({ accountId: r.id, token: r.token, expiresAt: r.expiresAt });
+    } catch (e: any) {
+      if (e?.code === '23505') throw new HttpError(409, 'email_taken');
+      throw e;
+    }
+  });
+
+  app.post('/auth/login', authLimit, async (req) => {
+    const b = z.object({ email, password: z.string().max(200) }).parse(req.body);
+    const r = await db.query<any>('SELECT id, password_hash FROM accounts WHERE email = $1', [b.email]);
+    const row = r.rows[0];
+    const ok = await verifyPassword(b.password, row?.password_hash ?? DUMMY_HASH); // constant work either way
+    if (!row || !ok) throw new HttpError(401, 'invalid_credentials');
+    const s = await newSession(db, row.id);
+    return { token: s.token, expiresAt: s.expiresAt };
+  });
+
+  app.post('/auth/logout', async (req, reply) => {
+    await authenticate(req);
+    await db.query('UPDATE sessions SET revoked_at = $2 WHERE token_hash = $1', [hashToken(req.headers.authorization!.slice(7)), now()]);
+    return reply.status(204).send();
+  });
+
+  app.get('/me', async (req) => authenticate(req));
+
+  // ---- authorization context --------------------------------------------------
+  async function loadCtx(q: Queryable, clanId: string): Promise<Ctx> {
+    const [g, b] = await Promise.all([
+      q.query<any>('SELECT * FROM grants WHERE clan_id = $1', [clanId]),
+      q.query<any>('SELECT id, parent_id FROM branches WHERE clan_id = $1', [clanId]),
+    ]);
+    const grants: Grant[] = g.rows.map(r => ({
+      id: r.id, subjectId: r.subject_id, role: r.role as Role,
+      scope: { clanId: r.clan_id, branchId: r.branch_id }, grantedByGrantId: r.granted_by_grant_id, grantedBy: r.granted_by, createdAt: new Date(r.created_at),
+      expiresAt: r.expires_at ? new Date(r.expires_at) : null, revokedAt: r.revoked_at ? new Date(r.revoked_at) : null,
+    }));
+    const tree = mapBranchTree(b.rows.map(r => ({ clanId, branchId: r.id, parentId: r.parent_id })));
+    return { grants, tree, branchIds: b.rows.map(r => r.id), effective: effectiveGrants(grants, tree, now()) };
+  }
+
+  /** Authenticated + member of the clan (else 404: do not reveal clan existence). */
+  async function clanRequest(req: FastifyRequest, q: Queryable = db) {
+    const acct = await authenticate(req);
+    const clanId = uuid.safeParse((req.params as any).clanId);
+    if (!clanId.success) throw new HttpError(404, 'not_found');
+    const ctx = await loadCtx(q, clanId.data);
+    if (!ctx.effective.some(g => g.subjectId === acct.id)) throw new HttpError(404, 'not_found');
+    const scope = (branchId: string | null = null): Scope => ({ clanId: clanId.data, branchId });
+    const can = (action: Action, branchId: string | null = null) =>
+      authorizeWith(ctx.effective, ctx.tree, acct.id, action, scope(branchId)).allowed;
+    const require = (action: Action, branchId: string | null = null) => {
+      if (!can(action, branchId)) throw new HttpError(403, 'forbidden', `Missing permission ${action}`);
+    };
+    const checkBranch = (branchId: string | null | undefined) => {
+      if (branchId && ctx.tree.parentOf(clanId.data, branchId) === undefined) throw new HttpError(400, 'unknown_branch');
+    };
+    // Which branches may the caller read persons in?
+    const readAll = can('person.read', null);
+    const readBranches = readAll ? ctx.branchIds : ctx.branchIds.filter(b => can('person.read', b));
+    return { acct, clanId: clanId.data, ctx, scope, can, require, checkBranch, readAll, readBranches };
+  }
+  type ClanReq = Awaited<ReturnType<typeof clanRequest>>;
+
+  async function audit(q: Queryable, clanId: string | null, actor: string, action: string, targetType: string, targetId: string | null,
+    before: unknown, after: unknown, reason?: string) {
+    await q.query(
+      'INSERT INTO audit_log (clan_id, actor_id, action, target_type, target_id, before, after, reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+      [clanId, actor, action, targetType, targetId, before == null ? null : JSON.stringify(before), after == null ? null : JSON.stringify(after), reason ?? null]);
+  }
+
+  /** SQL predicate for persons the caller may see. Params: $1 clan, $2 readable branch ids, $3 read-all, $4 me. */
+  const VISIBLE = (alias = 'p') => `(${alias}.clan_id = $1 AND (
+      (${alias}.state IN (${SHARED_STATES.map(s => `'${s}'`).join(',')})
+        AND ($3::boolean OR ${alias}.branch_id = ANY($2::uuid[]) OR ${alias}.branch_id IS NULL))
+      OR ${alias}.owner_id = $4))`;
+  const visParams = (c: ClanReq) => [c.clanId, c.readBranches, c.readAll, c.acct.id];
+
+  // ---- clans & branches -------------------------------------------------------
+  app.post('/clans', async (req, reply) => {
+    const acct = await authenticate(req);
+    const b = z.object({ name: z.string().trim().min(1).max(200), description: z.string().max(5000).default('') }).parse(req.body);
+    const out = await db.tx(async q => {
+      const c = await q.query<any>('INSERT INTO clans (name, description, created_by) VALUES ($1,$2,$3) RETURNING id', [b.name, b.description, acct.id]);
+      const clanId = c.rows[0].id as string;
+      const g = await q.query<any>("INSERT INTO grants (clan_id, subject_id, role, granted_by, created_at) VALUES ($1,$2,'CLAN_ADMIN',$2,$3) RETURNING id", [clanId, acct.id, now()]);
+      await audit(q, clanId, acct.id, 'clan.create', 'clan', clanId, null, { name: b.name });
+      await audit(q, clanId, acct.id, 'grant.create', 'grant', g.rows[0].id, null, { role: 'CLAN_ADMIN', subject: acct.id });
+      return { id: clanId, name: b.name };
+    });
+    return reply.status(201).send(out);
+  });
+
+  app.get('/clans', async (req) => {
+    const acct = await authenticate(req);
+    const ids = await db.query<any>('SELECT DISTINCT clan_id FROM grants WHERE subject_id = $1', [acct.id]);
+    const out: Array<{ id: string; name: string; roles: Array<{ role: Role; branchId: string | null }> }> = [];
+    for (const { clan_id } of ids.rows) {
+      const ctx = await loadCtx(db, clan_id);
+      const mine = ctx.effective.filter(g => g.subjectId === acct.id);
+      if (!mine.length) continue;
+      const c = await db.query<any>('SELECT name FROM clans WHERE id = $1', [clan_id]);
+      out.push({ id: clan_id, name: c.rows[0].name, roles: mine.map(g => ({ role: g.role, branchId: g.scope.branchId })) });
+    }
+    return out;
+  });
+
+  app.get('/clans/:clanId/branches', async (req) => {
+    const c = await clanRequest(req);
+    return (await db.query('SELECT id, parent_id AS "parentId", name FROM branches WHERE clan_id = $1 ORDER BY name', [c.clanId])).rows;
+  });
+
+  app.post('/clans/:clanId/branches', async (req, reply) => {
+    const c = await clanRequest(req);
+    const b = z.object({ name: z.string().trim().min(1).max(200), parentId: uuid.nullable().default(null) }).parse(req.body);
+    c.checkBranch(b.parentId);
+    c.require('branch.manage', b.parentId); // managing under a parent; root branches need clan scope
+    const out = await db.tx(async q => {
+      const r = await q.query<any>('INSERT INTO branches (clan_id, parent_id, name) VALUES ($1,$2,$3) RETURNING id', [c.clanId, b.parentId, b.name]);
+      await audit(q, c.clanId, c.acct.id, 'branch.create', 'branch', r.rows[0].id, null, b);
+      return { id: r.rows[0].id, name: b.name, parentId: b.parentId };
+    });
+    return reply.status(201).send(out);
+  });
+
+  // ---- persons ---------------------------------------------------------------
+  const personDto = (r: any) => ({
+    id: r.id, fullName: r.full_name, givenName: r.given_name, familyName: r.family_name, sex: r.sex,
+    branchId: r.branch_id, state: r.state, isDeceased: r.is_deceased, ownerId: r.owner_id,
+    private: !SHARED_STATES.includes(r.state),
+  });
+
+  app.post('/clans/:clanId/persons', async (req, reply) => {
+    const c = await clanRequest(req);
+    const b = z.object({
+      fullName: z.string().trim().min(1).max(300), givenName: z.string().max(200).nullish(), familyName: z.string().max(200).nullish(),
+      sex: z.enum(['MALE', 'FEMALE', 'OTHER', 'UNKNOWN']).default('UNKNOWN'), branchId: uuid.nullable().default(null),
+      isDeceased: z.boolean().nullish(), state: z.enum(['PERSONAL', 'SHARED']).default('SHARED'),
+    }).parse(req.body);
+    c.checkBranch(b.branchId);
+    if (b.state === 'SHARED') c.require('person.edit', b.branchId);
+    else if (b.branchId) c.require('person.read', b.branchId); // personal workspace: any member, inside readable scope
+    const out = await db.tx(async q => {
+      const r = await q.query<any>(
+        `INSERT INTO persons (clan_id, branch_id, owner_id, state, full_name, given_name, family_name, sex, is_deceased)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+        [c.clanId, b.branchId, c.acct.id, b.state, b.fullName, b.givenName ?? null, b.familyName ?? null, b.sex, b.isDeceased ?? null]);
+      // Audit never copies private content into the shared audit trail.
+      await audit(q, c.clanId, c.acct.id, 'person.create', 'person', r.rows[0].id, null,
+        b.state === 'PERSONAL' ? { state: 'PERSONAL' } : personDto(r.rows[0]));
+      return personDto(r.rows[0]);
+    });
+    return reply.status(201).send(out);
+  });
+
+  app.get('/clans/:clanId/persons', async (req) => {
+    const c = await clanRequest(req);
+    const qs = z.object({ q: z.string().trim().max(100).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }).parse(req.query);
+    const like = qs.q ? `%${qs.q.toLowerCase().replace(/[\\%_]/g, m => '\\' + m)}%` : '%';
+    const r = await db.query(
+      `SELECT p.* FROM persons p WHERE ${VISIBLE()} AND lower(p.full_name) LIKE $5 ESCAPE '\\' ORDER BY p.full_name LIMIT $6`,
+      [...visParams(c), like, qs.limit]);
+    return r.rows.map(personDto);
+  });
+
+  async function visiblePerson(c: ClanReq, id: string, q: Queryable = db) {
+    if (!uuid.safeParse(id).success) throw new HttpError(404, 'not_found');
+    const r = await q.query<any>(`SELECT p.* FROM persons p WHERE p.id = $5 AND ${VISIBLE()}`, [...visParams(c), id]);
+    if (!r.rows[0]) throw new HttpError(404, 'not_found');
+    return r.rows[0];
+  }
+
+  app.get('/clans/:clanId/persons/:personId', async (req) => {
+    const c = await clanRequest(req);
+    return personDto(await visiblePerson(c, (req.params as any).personId));
+  });
+
+  // Ancestors / descendants. Traversal only passes through persons the caller may see.
+  async function walk(req: FastifyRequest, dir: 'up' | 'down') {
+    const c = await clanRequest(req);
+    const start = await visiblePerson(c, (req.params as any).personId);
+    const depth = z.object({ depth: z.coerce.number().int().min(1).max(30).default(10) }).parse(req.query).depth;
+    const [from, to] = dir === 'up' ? ['person_b', 'person_a'] : ['person_a', 'person_b'];
+    const nodes = await db.query<any>(
+      `WITH RECURSIVE walk(id, depth) AS (
+         SELECT $5::uuid, 0
+         UNION
+         SELECT r.${to}, walk.depth + 1 FROM walk
+           JOIN relationships r ON r.clan_id = $1 AND r.type = 'PARENT_CHILD' AND r.${from} = walk.id
+           JOIN persons p ON p.id = r.${to} AND ${VISIBLE()}
+         WHERE walk.depth < $6)
+       SELECT p.*, min(w.depth) AS generation FROM walk w JOIN persons p ON p.id = w.id AND p.clan_id = $1
+       GROUP BY p.id ORDER BY generation, p.full_name`, [...visParams(c), start.id, depth]);
+    const ids = nodes.rows.map(r => r.id);
+    const edges = await db.query<any>(
+      `SELECT id, person_a AS "parentId", person_b AS "childId", subtype, certainty FROM relationships
+       WHERE clan_id = $1 AND type = 'PARENT_CHILD' AND person_a = ANY($2::uuid[]) AND person_b = ANY($2::uuid[])`, [c.clanId, ids]);
+    return { root: start.id, nodes: nodes.rows.map(r => ({ ...personDto(r), generation: Number(r.generation) })), edges: edges.rows };
+  }
+  app.get('/clans/:clanId/persons/:personId/ancestors', (req) => walk(req, 'up'));
+  app.get('/clans/:clanId/persons/:personId/descendants', (req) => walk(req, 'down'));
+
+  // ---- relationships ---------------------------------------------------------
+  app.post('/clans/:clanId/relationships', async (req, reply) => {
+    const c = await clanRequest(req);
+    const b = z.object({
+      type: z.enum(['PARENT_CHILD', 'SPOUSE']), personA: uuid, personB: uuid,
+      subtype: z.enum(['BIOLOGICAL', 'ADOPTIVE', 'STEP', 'FOSTER', 'UNKNOWN', 'MARRIAGE', 'PARTNERSHIP']).default('UNKNOWN'),
+      certainty: z.enum(['OFFICIAL', 'REPORTED', 'UNCERTAIN', 'DISPUTED']).default('REPORTED'),
+      startDate: z.string().max(40).nullish(), endDate: z.string().max(40).nullish(), note: z.string().max(2000).default(''),
+    }).parse(req.body);
+    if (b.personA === b.personB) throw new HttpError(422, 'self_relationship');
+    const validSub = b.type === 'PARENT_CHILD' ? ['BIOLOGICAL', 'ADOPTIVE', 'STEP', 'FOSTER', 'UNKNOWN'] : ['MARRIAGE', 'PARTNERSHIP', 'UNKNOWN'];
+    if (!validSub.includes(b.subtype)) throw new HttpError(422, 'invalid_subtype');
+
+    const out = await db.tx(async q => {
+      // Serialise relationship writes per clan so cycle checks cannot race.
+      await q.query('SELECT pg_advisory_xact_lock(hashtext($1))', [c.clanId]);
+      const a = await visiblePerson(c, b.personA, q);
+      const d = await visiblePerson(c, b.personB, q);
+      for (const p of [a, d]) if (!SHARED_STATES.includes(p.state)) throw new HttpError(422, 'private_person_in_relationship');
+      // Need edit authority over at least one endpoint; the other must merely be visible to the caller.
+      if (!c.can('relationship.edit', a.branch_id) && !c.can('relationship.edit', d.branch_id)) {
+        throw new HttpError(403, 'forbidden', 'Missing permission relationship.edit');
+      }
+      let [pa, pb] = [b.personA, b.personB];
+      if (b.type === 'SPOUSE' && pa > pb) [pa, pb] = [pb, pa];
+      if (b.type === 'PARENT_CHILD') {
+        const cyc = await q.query(
+          `WITH RECURSIVE up(id, depth) AS (
+             SELECT $2::uuid, 0
+             UNION SELECT r.person_a, up.depth + 1 FROM up JOIN relationships r
+               ON r.clan_id = $1 AND r.type = 'PARENT_CHILD' AND r.person_b = up.id WHERE up.depth < 500)
+           SELECT 1 FROM up WHERE id = $3::uuid LIMIT 1`, [c.clanId, pa, pb]);
+        if (cyc.rows.length) throw new HttpError(422, 'relationship_cycle', 'A person cannot be their own ancestor');
+        if (b.subtype === 'BIOLOGICAL') {
+          const n = await q.query<any>("SELECT count(*)::int AS n FROM relationships WHERE clan_id=$1 AND type='PARENT_CHILD' AND subtype='BIOLOGICAL' AND person_b=$2", [c.clanId, pb]);
+          if (n.rows[0].n >= 2) throw new HttpError(422, 'too_many_biological_parents');
+        }
+      }
+      try {
+        const r = await q.query<any>(
+          `INSERT INTO relationships (clan_id, type, person_a, person_b, subtype, certainty, start_date, end_date, note, created_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+          [c.clanId, b.type, pa, pb, b.subtype, b.certainty, b.startDate ?? null, b.endDate ?? null, b.note, c.acct.id]);
+        await audit(q, c.clanId, c.acct.id, 'relationship.create', 'relationship', r.rows[0].id, null, { ...b, personA: pa, personB: pb });
+        return { id: r.rows[0].id, type: b.type, personA: pa, personB: pb, subtype: b.subtype, certainty: b.certainty };
+      } catch (e: any) {
+        if (e?.code === '23505') throw new HttpError(409, 'duplicate_relationship');
+        throw e;
+      }
+    });
+    return reply.status(201).send(out);
+  });
+
+  app.get('/clans/:clanId/persons/:personId/relationships', async (req) => {
+    const c = await clanRequest(req);
+    const p = await visiblePerson(c, (req.params as any).personId);
+    const r = await db.query<any>(
+      `SELECT r.id, r.type, r.person_a AS "personA", r.person_b AS "personB", r.subtype, r.certainty, r.start_date AS "startDate", r.end_date AS "endDate"
+       FROM relationships r
+       JOIN persons pa ON pa.id = r.person_a AND pa.clan_id = $1
+       JOIN persons pb ON pb.id = r.person_b AND pb.clan_id = $1
+       WHERE r.clan_id = $1 AND (r.person_a = $5 OR r.person_b = $5) AND ${VISIBLE('pa')} AND ${VISIBLE('pb')}`,
+      [...visParams(c), p.id]);
+    return r.rows;
+  });
+
+  // ---- grants (delegation) ----------------------------------------------------
+  app.post('/clans/:clanId/grants', async (req, reply) => {
+    const c = await clanRequest(req);
+    const b = z.object({
+      subjectEmail: email, role: z.enum(ROLES), branchId: uuid.nullable().default(null),
+      expiresAt: z.coerce.date().nullish(), reason: z.string().max(500).optional(),
+    }).parse(req.body);
+    c.checkBranch(b.branchId);
+    if (b.expiresAt && b.expiresAt <= now()) throw new HttpError(422, 'expiry_in_past');
+    const d = authorizeDelegation(c.ctx.grants, c.ctx.tree, c.acct.id, b.role, c.scope(b.branchId), now());
+    if (!d.allowed) throw new HttpError(403, 'forbidden', `Delegation denied: ${d.reason}`);
+    const subject = await db.query<any>('SELECT id FROM accounts WHERE email = $1', [b.subjectEmail]);
+    if (!subject.rows[0]) throw new HttpError(404, 'account_not_found'); // invitations replace this path for new users
+    const out = await db.tx(async q => {
+      const r = await q.query<any>(
+        `INSERT INTO grants (clan_id, subject_id, role, branch_id, granted_by, granted_by_grant_id, expires_at, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+        [c.clanId, subject.rows[0].id, b.role, b.branchId, c.acct.id, d.grantId, b.expiresAt ?? null, now()]);
+      await audit(q, c.clanId, c.acct.id, 'grant.create', 'grant', r.rows[0].id, null,
+        { subject: subject.rows[0].id, role: b.role, branchId: b.branchId, expiresAt: b.expiresAt ?? null, viaGrant: d.grantId }, b.reason);
+      return { id: r.rows[0].id, role: b.role, branchId: b.branchId };
+    });
+    return reply.status(201).send(out);
+  });
+
+  app.get('/clans/:clanId/grants', async (req) => {
+    const c = await clanRequest(req);
+    return c.ctx.grants
+      .filter(g => authorizeWith(c.ctx.effective, c.ctx.tree, c.acct.id, 'audit.read', g.scope).allowed || g.subjectId === c.acct.id)
+      .map(g => ({
+        id: g.id, subjectId: g.subjectId, role: g.role, branchId: g.scope.branchId, grantedBy: g.grantedBy,
+        expiresAt: g.expiresAt, revokedAt: g.revokedAt, effective: c.ctx.effective.some(e => e.id === g.id),
+      }));
+  });
+
+  app.post('/clans/:clanId/grants/:grantId/revoke', async (req, reply) => {
+    const c = await clanRequest(req);
+    const grantId = uuid.safeParse((req.params as any).grantId);
+    const reason = z.object({ reason: z.string().max(500).optional() }).parse(req.body ?? {}).reason;
+    const target = grantId.success ? c.ctx.grants.find(g => g.id === grantId.data) : undefined;
+    if (!target) throw new HttpError(404, 'not_found');
+    if (target.revokedAt) return reply.status(204).send(); // idempotent
+    const d = authorizeRevocation(c.ctx.grants, c.ctx.tree, c.acct.id, target, now());
+    if (!d.allowed) throw new HttpError(403, 'forbidden', `Revocation denied: ${d.reason}`);
+    await db.tx(async q => {
+      await q.query('SELECT pg_advisory_xact_lock(hashtext($1))', [c.clanId]);
+      const fresh = await loadCtx(q, c.clanId);
+      // Evaluate the clan *after* revocation: at least one administrator must remain effective.
+      const after = fresh.grants.map(g => (g.id === target.id ? { ...g, revokedAt: now() } : g));
+      if (!effectiveGrants(after, fresh.tree, now()).some(g => g.role === 'CLAN_ADMIN')) {
+        throw new HttpError(409, 'last_clan_admin', 'A clan must keep at least one administrator');
+      }
+      await q.query('UPDATE grants SET revoked_at = $2, revoked_by = $3 WHERE id = $1 AND revoked_at IS NULL', [target.id, now(), c.acct.id]);
+      await audit(q, c.clanId, c.acct.id, 'grant.revoke', 'grant', target.id, { role: target.role, subject: target.subjectId }, { revoked: true }, reason);
+    });
+    return reply.status(204).send();
+  });
+
+  app.get('/clans/:clanId/audit', async (req) => {
+    const c = await clanRequest(req);
+    c.require('audit.read', null); // clan-wide only; audit rows are not branch-scoped yet
+    const r = await db.query(
+      'SELECT id, actor_id AS "actorId", action, target_type AS "targetType", target_id AS "targetId", before, after, reason, at FROM audit_log WHERE clan_id = $1 ORDER BY id DESC LIMIT 200',
+      [c.clanId]);
+    return r.rows;
+  });
+
+  app.get('/healthz', async () => ({ ok: true }));
+  return app;
+}
+
+

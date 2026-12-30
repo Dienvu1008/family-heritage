@@ -13,7 +13,7 @@ const tree = mapBranchTree([
 const now = new Date('2025-01-01T00:00:00Z');
 let n = 0;
 const g = (subjectId: string, role: Role, scope: Scope, extra: Partial<Grant> = {}): Grant => ({
-  id: `g${++n}`, subjectId, role, scope, grantedByGrantId: null, grantedBy: null, expiresAt: null, revokedAt: null, ...extra,
+  id: `g${++n}`, subjectId, role, scope, grantedByGrantId: null, grantedBy: null, createdAt: new Date('2020-01-01T00:00:00Z'), expiresAt: null, revokedAt: null, ...extra,
 });
 const clan = (clanId = C1): Scope => ({ clanId, branchId: null });
 const br = (branchId: string, clanId = C1): Scope => ({ clanId, branchId });
@@ -140,7 +140,33 @@ describe('role definitions', () => {
   });
 });
 
+describe('clan admin handover (peer admins)', () => {
+  it('revoking the founder does not cascade to admins they appointed, but does cascade to their branch delegations', () => {
+    const w = world();
+    const admin2 = g('admin2', 'CLAN_ADMIN', clan(), { grantedByGrantId: w.admin.id, createdAt: new Date('2021-01-01') });
+    const all = [...w.all, admin2].map(x => (x.id === w.admin.id ? { ...x, revokedAt: new Date('2022-01-01') } : x));
+    expect(authorize(all, tree, 'admin2', 'clan.manage', clan(), now).allowed).toBe(true);
+    expect(authorize(all, tree, 'admin', 'person.read', clan(), now).allowed).toBe(false);
+    expect(authorize(all, tree, 'mgrA', 'person.read', br('A'), now).allowed).toBe(false);
+  });
+  it('an admin grant issued after the issuer was revoked is invalid', () => {
+    const w = world();
+    const late = g('late', 'CLAN_ADMIN', clan(), { grantedByGrantId: w.admin.id, createdAt: new Date('2023-01-01') });
+    const all = [...w.all, late].map(x => (x.id === w.admin.id ? { ...x, revokedAt: new Date('2022-01-01') } : x));
+    expect(authorize(all, tree, 'late', 'person.read', clan(), now).allowed).toBe(false);
+  });
+  it('a grant is not effective before it was created', () => {
+    const w = world();
+    expect(authorize(w.all, tree, 'mgrA', 'person.read', br('A'), new Date('2019-01-01')).allowed).toBe(false);
+  });
+});
+
 describe('revocation authority', () => {
+  it('anyone may resign their own grant', () => {
+    const w = world();
+    expect(authorizeRevocation(w.all, tree, 'edA2', w.edA2, now).allowed).toBe(true);
+    expect(authorizeRevocation(w.all, tree, 'admin', w.admin, now).allowed).toBe(true);
+  });
   const w = world();
   it('manager can revoke grants in own subtree, not siblings, not stronger-than-delegable', () => {
     expect(authorizeRevocation(w.all, tree, 'mgrA', w.edA2, now).allowed).toBe(true);
@@ -149,3 +175,4 @@ describe('revocation authority', () => {
     expect(authorizeRevocation(w.all, tree, 'edA2', w.mgrA, now).allowed).toBe(false);
   });
 });
+

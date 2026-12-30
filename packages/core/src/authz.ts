@@ -68,6 +68,7 @@ export interface Grant {
   /** Grant that authorised this one; null only for the clan founder bootstrap grant. */
   grantedByGrantId: string | null;
   grantedBy: string | null;
+  createdAt: Date;
   expiresAt: Date | null;
   revokedAt: Date | null;
 }
@@ -98,52 +99,70 @@ export function scopeContains(tree: BranchTree, outer: Scope, inner: Scope): boo
   return false;
 }
 
-function grantIsLive(g: Grant, now: Date): boolean {
-  return g.revokedAt === null && (g.expiresAt === null || g.expiresAt > now);
+function grantIsLive(g: Grant, at: Date): boolean {
+  return g.createdAt <= at && (g.revokedAt === null || g.revokedAt > at) && (g.expiresAt === null || g.expiresAt > at);
 }
 
 /**
- * Grants that are valid now. A grant is effective only if its whole authorising chain is live
- * and each link was itself allowed to issue it at that scope (revocation cascades).
+ * Grants that are valid at `now`.
+ *
+ * A grant is effective at time t if it is live at t, its role is allowed at its scope, and its
+ * authorising grant was entitled to issue it and is itself effective:
+ *  - for delegated roles (BRANCH_MANAGER and below) the parent must be effective at t, so revoking
+ *    or expiring a grant cascades to everything derived from it;
+ *  - for CLAN_ADMIN (clan scope) the parent must have been effective when the grant was issued.
+ *    Clan administrators are peers: an outgoing founder can hand over without destroying the clan.
+ * Root grants (no parent) are valid only as clan-scope CLAN_ADMIN (founder bootstrap).
  */
 export function effectiveGrants(all: readonly Grant[], tree: BranchTree, now: Date): Grant[] {
   const byId = new Map(all.map(g => [g.id, g] as const));
   const memo = new Map<string, boolean>();
-  const check = (g: Grant, depth: number): boolean => {
-    const cached = memo.get(g.id);
+  const inProgress = new Set<string>();
+  const check = (g: Grant, at: Date, depth: number): boolean => {
+    const key = `${g.id}@${at.getTime()}`;
+    const cached = memo.get(key);
     if (cached !== undefined) return cached;
-    memo.set(g.id, false); // cycle guard: fail closed
-    let ok = grantIsLive(g, now) && roleAllowedAtScope(g.role, g.scope) && depth < 50;
+    if (inProgress.has(g.id) || depth > 50) return false; // cycles fail closed
+    inProgress.add(g.id);
+    let ok = grantIsLive(g, at) && roleAllowedAtScope(g.role, g.scope);
     if (ok && g.grantedByGrantId !== null) {
       const parent = byId.get(g.grantedByGrantId);
+      const parentAt = g.role === 'CLAN_ADMIN' ? g.createdAt : at;
       ok = !!parent
         && parent.scope.clanId === g.scope.clanId
-        && check(parent, depth + 1)
         && ROLE_PERMISSIONS[parent.role].has('grant.create')
         && DELEGABLE_ROLES[parent.role].includes(g.role)
-        && scopeContains(tree, parent.scope, g.scope);
+        && scopeContains(tree, parent.scope, g.scope)
+        && check(parent, parentAt, depth + 1);
     } else if (ok) {
-      // Root grants: only a clan-scope CLAN_ADMIN may have no parent (founder bootstrap).
       ok = g.role === 'CLAN_ADMIN' && g.scope.branchId === null;
     }
-    memo.set(g.id, ok);
+    inProgress.delete(g.id);
+    memo.set(key, ok);
     return ok;
   };
-  return all.filter(g => check(g, 0));
+  return all.filter(g => check(g, now, 0));
 }
 
 export interface Decision { allowed: boolean; reason: string; grantId?: string }
 
-/** Can the subject perform `action` on `target`? Fail-closed. */
-export function authorize(
-  grants: readonly Grant[], tree: BranchTree, subjectId: string, action: Action, target: Scope, now = new Date(),
+/** Same as `authorize` but reuses already-computed effective grants (cheap for many checks). */
+export function authorizeWith(
+  effective: readonly Grant[], tree: BranchTree, subjectId: string, action: Action, target: Scope,
 ): Decision {
-  for (const g of effectiveGrants(grants, tree, now)) {
+  for (const g of effective) {
     if (g.subjectId !== subjectId) continue;
     if (!ROLE_PERMISSIONS[g.role].has(action)) continue;
     if (scopeContains(tree, g.scope, target)) return { allowed: true, reason: 'granted', grantId: g.id };
   }
   return { allowed: false, reason: 'no_effective_grant' };
+}
+
+/** Can the subject perform `action` on `target`? Fail-closed. */
+export function authorize(
+  grants: readonly Grant[], tree: BranchTree, subjectId: string, action: Action, target: Scope, now = new Date(),
+): Decision {
+  return authorizeWith(effectiveGrants(grants, tree, now), tree, subjectId, action, target);
 }
 
 /**
@@ -171,7 +190,10 @@ export function authorizeDelegation(
 export function authorizeRevocation(
   grants: readonly Grant[], tree: BranchTree, actorId: string, target: Grant, now = new Date(),
 ): Decision {
-  for (const g of effectiveGrants(grants, tree, now)) {
+  const effective = effectiveGrants(grants, tree, now);
+  // Anyone may resign (revoke) their own effective grant.
+  if (target.subjectId === actorId && effective.some(g => g.id === target.id)) return { allowed: true, reason: 'self_resignation', grantId: target.id };
+  for (const g of effective) {
     if (g.subjectId !== actorId || g.id === target.id) continue;
     if (!ROLE_PERMISSIONS[g.role].has('grant.revoke')) continue;
     if (!scopeContains(tree, g.scope, target.scope)) continue;
@@ -181,3 +203,5 @@ export function authorizeRevocation(
   }
   return { allowed: false, reason: 'revocation_denied' };
 }
+
+
